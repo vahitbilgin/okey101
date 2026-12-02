@@ -2869,41 +2869,154 @@ function lobbyExtras() {
 const inviteKey = new URLSearchParams(location.search).get('oda');
 if (inviteKey) setTimeout(() => { if (!roomKey) { document.getElementById('joinPass').value = inviteKey; checkPassAndNext('join'); } }, 1200);
 
-// WEBRTC SESLİ SOHBET
+// WEBRTC SESLİ SOHBET (iOS SAFARI + ANDROID CHROME UYUMLU)
+const iceQueues = {};
+
+function unlockRemoteAudios() {
+  document.querySelectorAll('#audioContainer audio').forEach(a => {
+    if (a.paused && a.srcObject) a.play().catch(() => {});
+  });
+}
+
+async function flushIceQueue(peerId, pc) {
+  const q = iceQueues[peerId];
+  if (!q || !q.length || !pc.remoteDescription) return;
+  iceQueues[peerId] = [];
+  for (const cand of q) {
+    try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+  }
+}
+
 async function initVoiceMesh() {
-  if (voiceInitialized || !roomKey) return true;
+  if (!roomKey) return false;
+  unlockRemoteAudios();
+  if (voiceInitialized && localStream) return true;
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
     localStream.getAudioTracks().forEach(t => t.enabled = false);
     voiceInitialized = true;
-    await set(ref(db, `rooms/${roomKey}/voicePeers/${myId}`), { ts: Date.now() });
+
+    const myPeerRef = ref(db, `rooms/${roomKey}/voicePeers/${myId}`);
+    await set(myPeerRef, { ts: serverTimestamp() });
+    try { onDisconnect(myPeerRef).remove(); } catch {}
+
     onChildAdded(ref(db, `rooms/${roomKey}/voiceSignals/${myId}`), async (snap) => {
-      const msg = snap.val(); remove(snap.ref); if (!msg?.from) return;
+      const msg = snap.val();
+      try { await remove(snap.ref); } catch {}
+      if (!msg?.from || msg.from === myId) return;
       const pc = getOrCreatePeer(msg.from, false);
-      if (msg.offer) { await pc.setRemoteDescription(new RTCSessionDescription(msg.offer)); const ans = await pc.createAnswer(); await pc.setLocalDescription(ans); push(ref(db, `rooms/${roomKey}/voiceSignals/${msg.from}`), { from: myId, answer: ans }); }
-      else if (msg.answer) await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
-      else if (msg.candidate) { try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {} }
+      if (msg.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+        await flushIceQueue(msg.from, pc);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await push(ref(db, `rooms/${roomKey}/voiceSignals/${msg.from}`), { from: myId, answer: ans });
+      } else if (msg.answer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        await flushIceQueue(msg.from, pc);
+      } else if (msg.candidate) {
+        if (pc.remoteDescription) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+        } else {
+          if (!iceQueues[msg.from]) iceQueues[msg.from] = [];
+          iceQueues[msg.from].push(msg.candidate);
+        }
+      }
     });
-    onChildAdded(ref(db, `rooms/${roomKey}/voicePeers`), (snap) => { if (snap.key !== myId && myId > snap.key && !peers[snap.key]) getOrCreatePeer(snap.key, true); });
+
+    onChildAdded(ref(db, `rooms/${roomKey}/voicePeers`), (snap) => {
+      const peerId = snap.key;
+      if (!peerId || peerId === myId) return;
+      if (!peers[peerId] && myId > peerId) {
+        getOrCreatePeer(peerId, true);
+      }
+    });
+
+    // Mevcut bağlı eşlerle bağlantıyı tazele
+    const peersSnap = await get(ref(db, `rooms/${roomKey}/voicePeers`));
+    if (peersSnap.exists()) {
+      peersSnap.forEach((child) => {
+        const peerId = child.key;
+        if (peerId && peerId !== myId && !peers[peerId] && myId > peerId) {
+          getOrCreatePeer(peerId, true);
+        }
+      });
+    }
     return true;
-  } catch { toast('Mikrofon izni verilmedi (HTTPS gerekir).'); return false; }
+  } catch (err) {
+    toast('Mikrofon açılamadı: tarayıcı izinlerini ve ses/sessiz modunu kontrol et.');
+    return false;
+  }
 }
+
 function getOrCreatePeer(peerId, init) {
-  if (peers[peerId]) return peers[peerId];
-  const pc = new RTCPeerConnection(rtcCfg); peers[peerId] = pc;
-  localStream.getTracks().forEach(tr => pc.addTrack(tr, localStream));
-  pc.onicecandidate = (e) => { if (e.candidate) push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, candidate: e.candidate }); };
+  if (peers[peerId] && peers[peerId].connectionState !== 'closed' && peers[peerId].connectionState !== 'failed') {
+    return peers[peerId];
+  }
+  if (peers[peerId]) {
+    try { peers[peerId].close(); } catch {}
+  }
+  const pc = new RTCPeerConnection(rtcCfg);
+  peers[peerId] = pc;
+  iceQueues[peerId] = iceQueues[peerId] || [];
+
+  if (localStream) {
+    localStream.getTracks().forEach(tr => pc.addTrack(tr, localStream));
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, candidate: e.candidate }).catch(() => {});
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      delete peers[peerId];
+    }
+  };
   pc.ontrack = (e) => {
     let a = document.getElementById('aud_' + peerId);
-    if (!a) { a = document.createElement('audio'); a.id = 'aud_' + peerId; a.autoplay = true; document.getElementById('audioContainer').appendChild(a); }
+    if (!a) {
+      a = document.createElement('audio');
+      a.id = 'aud_' + peerId;
+      a.autoplay = true;
+      a.playsInline = true;
+      document.getElementById('audioContainer').appendChild(a);
+    }
     a.srcObject = e.streams[0];
+    a.play().catch(() => {});
   };
-  if (init) pc.createOffer().then(async o => { await pc.setLocalDescription(o); push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, offer: o }); });
+  if (init) {
+    pc.createOffer()
+      .then(async (o) => {
+        await pc.setLocalDescription(o);
+        await push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, offer: o });
+      })
+      .catch(() => {});
+  }
   return pc;
 }
-window.toggleMic = async () => { if (!(await initVoiceMesh())) return; micEnabled = !micEnabled; localStream.getAudioTracks().forEach(t => t.enabled = micEnabled); document.getElementById('btnMic').textContent = micEnabled ? '🎤 Açık' : '🎤'; };
-window.pttStart = async () => { if (!(await initVoiceMesh())) return; localStream.getAudioTracks().forEach(t => t.enabled = true); document.getElementById('btnPTT').style.background = '#15803d'; };
-window.pttEnd = () => { if (!localStream) return; localStream.getAudioTracks().forEach(t => t.enabled = micEnabled); document.getElementById('btnPTT').style.background = ''; };
+
+window.toggleMic = async () => {
+  if (!(await initVoiceMesh())) return;
+  micEnabled = !micEnabled;
+  localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+  document.getElementById('btnMic').textContent = micEnabled ? '🎤 Açık' : '🎤';
+  unlockRemoteAudios();
+  toast(micEnabled ? '🎤 Mikrofon açıldı' : '🎤 Mikrofon kapatıldı');
+};
+window.pttStart = async () => {
+  if (!(await initVoiceMesh())) return;
+  localStream.getAudioTracks().forEach(t => t.enabled = true);
+  document.getElementById('btnPTT').style.background = '#15803d';
+  unlockRemoteAudios();
+};
+window.pttEnd = () => {
+  if (!localStream) return;
+  localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+  document.getElementById('btnPTT').style.background = '';
+};
 window.toggleFullscreen = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); };
 </script>
 </body>
