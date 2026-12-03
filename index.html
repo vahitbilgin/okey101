@@ -642,6 +642,7 @@
     background: linear-gradient(180deg, #25d366 0%, #128c7e 100%);
     box-shadow: 0 2px 0 #075e54, inset 0 1px 0 rgba(255,255,255,.28);
   }
+
 </style>
 </head>
 <body>
@@ -893,6 +894,7 @@
     <button class="btn-primary" onclick="sendTrollMsg()">Istakaya Gönder 🚀</button>
   </div>
 </div>
+
 
 <!-- FİNAL (SON EL) KUTLAMA & RÖVANŞ MODALI -->
 <div id="finalModal" class="modal-bg">
@@ -1175,6 +1177,7 @@ window.goToSeats = () => {
   myName = n; saveSession(); showScreen('seatScreen'); subscribeRoom();
 };
 
+
 // =========================================================
 // BAĞLANTI TAKİBİ (PRESENCE), OTOMATİK HOST DEVRİ & SÜRE AŞIMI
 // =========================================================
@@ -1224,10 +1227,13 @@ async function checkHostFailover() {
     return pr.online !== false && (now - (pr.lastSeen || 0) <= 22000);
   };
 
+  // Mevcut host hala çevrimiçiyse devir yapma
   if (curHostId && isIdOnline(curHostId)) return;
   const hostPres = curHostId ? presMap[curHostId] : null;
+  // Kısa kopmalarda (6 sn) hemen devir yapma
   if (hostPres?.offlineSince && now - hostPres.offlineSince < 6000) return;
 
+  // Çevrimiçi gerçek oyuncuları (önce koltuktakiler, sonra en eski katılan) sırala
   const candidates = [];
   for (let i = 0; i < 4; i++) {
     const p = roomData.players?.[i];
@@ -1249,7 +1255,7 @@ async function checkHostFailover() {
     try {
       const res = await runTransaction(ref(db, `rooms/${roomKey}/config/hostId`), (curr) => {
         if (curr === curHostId || !curr) return myId;
-        return;
+        return; // başka biri aldı
       });
       if (res.committed) {
         isHost = true;
@@ -1309,7 +1315,7 @@ async function pickSeat(role, idx) {
   if (myRole === 'player' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/players/${mySeat}`));
   if (myRole === 'spec' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`));
   myRole = role; mySeat = idx; saveSession();
-  await set(ref(db, `rooms/${roomKey}/${role === 'player' ? 'players' : 'specs'}/${idx}`), { id: myId, name: myName, isBot: false, joinedAt: myJoinedAt });
+  await set(ref(db, `rooms/${roomKey}/${role === 'player' ? 'players' : 'specs'}/${idx}`), { id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt });
   if (roomKey) update(ref(db, `rooms/${roomKey}/presence/${myId}`), { online: true, lastSeen: serverTimestamp(), role, seat: idx, name: myName }).catch(() => {});
 }
 
@@ -1360,6 +1366,7 @@ function ensureLoops() {
     if (roomData.status !== 'playing' || !roomData.game) { badge.style.display = 'none'; return; }
     const g = roomData.game;
 
+    // Kopan oyuncular için canlı geri sayım güncellemesi & 15sn sonra bot devri
     for (let s = 0; s < 4; s++) {
       const p = roomData.players?.[s];
       if (!p || p.isBot) continue;
@@ -1383,6 +1390,7 @@ function ensureLoops() {
     badge.style.display = 'inline-block'; badge.textContent = `⏱️ ${rem}s`;
     badge.classList.toggle('timer-danger', rem <= 5);
 
+    // Kendi sıramızda süre 0 olunca hemen oyna; kopan/yanıt vermeyen oyuncu için host 2sn sonra direkt devralıp oynar (20sn bekleme yok!)
     if (rem === 0 && lastTimeoutHandledTs !== startTs) {
       const turnPlayer = roomData.players?.[g.turn];
       if (myRole === 'player' && g.turn === mySeat) {
@@ -1406,6 +1414,7 @@ async function autoPlayOnTimeoutForSeat(seat) {
   const g = roomData.game; if (!g || g.turn !== seat) return;
   let deck = [...(g.deck || [])], hand = [...(g.hands?.[seat] || [])];
   const upd = {};
+  // Açmamış oyuncu yandan taş alıp süre aşımına düştüyse taşı geri bırakıp desteden çek
   if (g.phase === 'play' && !g.opened?.[seat] && g.tookFromSide && g.sideTile && g.sideFromSeat >= 0) {
     hand = hand.filter(t => t.id !== g.sideTile.id);
     upd[`discards/${g.sideFromSeat}`] = [...(g.discards?.[g.sideFromSeat] || []), g.sideTile];
@@ -1455,6 +1464,7 @@ function isTileIslek(t, melds, ind) {
   return melds.some(m => canProcessTileToMeld(t, m, ind));
 }
 
+// 2 SÜTUN × 10 SATIR PER RENDER (ÖNCE 1. SÜTUN 1..10, SONRA 2. SÜTUN 11..20)
 function renderMeldsGrid(melds, ind) {
   const mz = document.getElementById('meldsZone');
   mz.innerHTML = '';
@@ -1471,6 +1481,7 @@ function renderMeldsGrid(melds, ind) {
     } else if (idx < MELD_ROWS_PER_COL * 2) {
       rightItems.push({ m, idx });
     } else {
+      // 20'den fazla per olursa 2 sütun bozulmadan sırayla alta devam et
       if (leftItems.length <= rightItems.length) leftItems.push({ m, idx });
       else rightItems.push({ m, idx });
     }
@@ -1599,6 +1610,7 @@ function renderGame() {
   document.getElementById('lblDiscRight').textContent = (roomData.players[seatR]?.name || 'Sağ').replace(' (Bot)', '');
   document.getElementById('lblDiscTop').textContent = (roomData.players[seatT]?.name || 'Üst').replace(' (Bot)', '');
 
+  // ÜST OYUNCU
   const pTop = roomData.players?.[seatT], elTop = document.getElementById('seatTop');
   const topOff = getPlayerOfflineInfo(pTop);
   elTop.className = 'player-badge top-badge' + (g.turn === seatT ? ' active-turn' : '') + (topOff.offline ? ' offline-seat' : '');
@@ -1609,6 +1621,7 @@ function renderGame() {
   const topSpec = myRole === 'spec' ? `<button class="btn-secondary" style="font-size:9px;padding:1px 4px" onclick="reqSpecAction('peek',${seatT})">👁️</button><button class="btn-secondary" style="font-size:9px;padding:1px 4px" onclick="reqSpecAction('swap',${seatT})">🔄</button>` : '';
   elTop.innerHTML = `<b style="color:${SEAT_COLORS[seatT]}">${esc((pTop?.name || '-').replace(' (Bot)', ''))}</b>${topCrown}${isPartner ? '<span class="partner-tag">Eşin</span>' : ''}${topOffHtml}<span style="color:#cbd5e1">${topCnt}t${g.opened?.[seatT] ? '✓' : ''}${topPen ? ` (${topPen>0?'+':''}${topPen})` : ''}</span>${topSpec}`;
 
+  // SOL & SAĞ DİKEY OYUNCULAR
   for (const m of [{ el:'seatLeft', seat:seatL }, { el:'seatRight', seat:seatR }]) {
     const p = roomData.players?.[m.seat], div = document.getElementById(m.el);
     const off = getPlayerOfflineInfo(p);
@@ -1706,6 +1719,7 @@ function getRackGroupMeta(ind) {
 }
 
 function renderRack() {
+  // Parmağınla taş sürüklerken Firebase güncellemesi ıstakayı sıfırlayıp hayalet taşı havada bırakmasın!
   if (touchDrag && touchDrag.moved) {
     pendingRackRender = true;
     return;
@@ -1753,10 +1767,12 @@ function renderRack() {
 
 function swapRackSlots(a, b) { const tmp = rack[b]; rack[b] = rack[a]; rack[a] = tmp; selectedSlot = -1; playSfx('clack'); renderRack(); }
 
+// =========================================================
+// TAKILMA YAPMAYAN MOBİL SÜRÜKLEME (EVENT DELEGATION + FULL CLEANUP)
+// =========================================================
 function cleanupTouchDrag() {
   document.querySelectorAll('.touch-ghost').forEach(el => el.remove());
   document.querySelectorAll('.rack-slot.drag-over').forEach(el => el.classList.remove('drag-over'));
-  if (touchDrag?.lastDiscardEl) { touchDrag.lastDiscardEl.style.outline = ''; touchDrag.lastDiscardEl.style.background = ''; }
   if (touchDrag?.tileEl) touchDrag.tileEl.style.opacity = '';
   document.querySelectorAll('#rackBoard .tile').forEach(el => { if (el.style.opacity) el.style.opacity = ''; });
   touchDrag = null;
@@ -1766,6 +1782,7 @@ const rackBoardEl = document.getElementById('rackBoard');
 rackBoardEl.addEventListener('touchstart', (e) => {
   if (myRole !== 'player') return;
   if (e.touches.length !== 1) { cleanupTouchDrag(); return; }
+  // Eski kalan hayalet varsa anında temizle
   cleanupTouchDrag();
   const slotEl = e.target.closest?.('.rack-slot');
   if (!slotEl || slotEl.dataset.slotIdx === undefined) return;
@@ -1777,7 +1794,7 @@ rackBoardEl.addEventListener('touchstart', (e) => {
   touchDrag = {
     touchId: t.identifier, fromIdx: idx,
     startX: t.clientX, startY: t.clientY,
-    moved: false, ghost: null, tileEl, lastSlotEl: null, lastDiscardEl: null
+    moved: false, ghost: null, tileEl, lastSlotEl: null
   };
 }, { passive: true });
 
@@ -1829,11 +1846,19 @@ function finishTouchDrag(e, isCancel = false) {
       const t = Array.from(e.changedTouches).find(x => x.identifier === td.touchId) || e.changedTouches[0];
       const hitEl = document.elementFromPoint(t.clientX, t.clientY);
       const discBox = hitEl?.closest?.('#discMineSlot, .discard-box:has(#discMineSlot)');
+      const meldEl = hitEl?.closest?.('.meld-group');
       if (discBox && rack[td.fromIdx]) {
         selectedSlot = td.fromIdx;
         cleanupTouchDrag();
         renderRack();
         window.discardSelected();
+        handled = true;
+      } else if (meldEl?.dataset.meldIdx !== undefined && rack[td.fromIdx]) {
+        const mIdx = parseInt(meldEl.dataset.meldIdx);
+        selectedSlot = td.fromIdx;
+        cleanupTouchDrag();
+        renderRack();
+        window.processTileToMeld(mIdx);
         handled = true;
       } else {
         const slotEl = hitEl?.closest?.('.rack-slot');
@@ -2337,6 +2362,7 @@ window.finishHand = async () => {
 };
 
 async function completeRound(winnerSeat, threwOkey, byPairs, isElden) {
+  // Atomik kilit: aynı elin yazboza iki kez yazılmasını %100 engeller
   const tx = await runTransaction(ref(db, `rooms/${roomKey}/status`), (cur) => cur === 'playing' ? 'round_end' : undefined);
   if (!tx.committed) return;
 
@@ -2357,6 +2383,7 @@ async function completeRound(winnerSeat, threwOkey, byPairs, isElden) {
     if (s === winnerSeat) {
       sc += isDoubleFinish ? -202 : -101;
     } else if (s === partnerSeat && !g.opened?.[s]) {
+      // Eşli oyunda eşin bittiğinde açamayan eş takım cezası (+202) yemez, 0 yazar
       sc += 0;
     } else if (!g.opened?.[s]) {
       sc += 202 * mult;
@@ -2371,7 +2398,7 @@ async function completeRound(winnerSeat, threwOkey, byPairs, isElden) {
     reason: byPairs ? (threwOkey ? 'Çiftten Okeyle Bitti' : 'Çiftten Bitti') : (isElden ? 'Elden Bitti' : (threwOkey ? 'Okey Atarak Bitti' : 'Normal Bitti')),
     scores, notes: cleanNotes
   }];
-  await update(ref(db, `rooms/${roomKey}`), { roundEndAt: serverNow() + 4000, yazboz });
+  await update(ref(db, `rooms/${roomKey}`), { yazboz, roundEndAt: serverNow() + 4000 });
 }
 
 async function finishRoundByDeckEmpty() {
@@ -2390,7 +2417,7 @@ async function finishRoundByDeckEmpty() {
   const yazboz = [...(fresh.yazboz || []), {
     round: fresh.round, winner: 'Deste Bitti', reason: 'Taş Kalmadı', scores, notes: cleanNotes
   }];
-  await update(ref(db, `rooms/${roomKey}`), { roundEndAt: serverNow() + 4000, yazboz });
+  await update(ref(db, `rooms/${roomKey}`), { yazboz, roundEndAt: serverNow() + 4000 });
 }
 
 // NOT KAĞIDI CANLI YAZBOZ
@@ -2508,6 +2535,7 @@ async function recordStatsIfNeeded(isGameEnd) {
   statsRecordedKey = rKey;
 
   const isEsli = roomData.config?.mode === 'esli';
+  // Kazanan koltukları belirle (oyun sonunda en düşük puan)
   const gameWinnerSeats = new Set();
   if (isGameEnd) {
     if (isEsli) {
@@ -2722,4 +2750,344 @@ window.respondReq = async (ok) => {
   if (!ok) return remove(ref(db, `rooms/${roomKey}/requests/${k}`));
   if (r.type === 'swap') {
     await set(ref(db, `rooms/${roomKey}/players/${mySeat}`), { id: r.fromId, name: r.fromName, isBot: false });
-    await set(ref(db, `rooms/${roomKey}/specs/${r.fromSpecSeat}`), { id: myId
+    await set(ref(db, `rooms/${roomKey}/specs/${r.fromSpecSeat}`), { id: myId, name: myName, isBot: false });
+    myRole = 'spec'; mySeat = r.fromSpecSeat; saveSession();
+  }
+  await update(ref(db, `rooms/${roomKey}/requests/${k}`), { status: 'approved' });
+};
+window.stopWatch = () => { watchingSeat = -1; rack = new Array(RACK_SIZE).fill(null); renderRack(); };
+
+// AKILLI BOT
+async function runBotTurn(seat) {
+  if (botBusy) return;
+  const g = roomData?.game;
+  if (!g || g.turn !== seat || roomData.status !== 'playing') return;
+  botBusy = true; botLastActivityTs = Date.now();
+  try {
+    const hand = [...(g.hands?.[seat] || [])];
+    const isPartnerLast = roomData.config.mode === 'esli' && g.lastOpenerSeat === (seat + 2) % 4;
+    const reqPts = isPartnerLast ? 101 : g.minSeriPts, reqPairs = isPartnerLast ? 5 : g.minPairs;
+
+    if (g.phase === 'draw') {
+      const prevSeat = (seat + 3) % 4, prevDiscards = [...(g.discards?.[prevSeat] || [])];
+      let takeSide = false;
+      if (prevDiscards.length && lvl() !== 'easy') {
+        const topTile = prevDiscards[prevDiscards.length - 1];
+        if (!g.opened[seat]) {
+          const withTop = [...hand, topTile], bSeri = findBestSeriGroups(withTop, g.indicator), bPair = findBestPairs(withTop, g.indicator);
+          if ((bSeri.total >= reqPts && !bSeri.leftovers.some(t => t.id === topTile.id)) || (bPair.pairs.length >= reqPairs && !bPair.leftovers.some(t => t.id === topTile.id))) takeSide = true;
+        } else if ((g.melds || []).some(m => canProcessTileToMeld(topTile, m, g.indicator))) takeSide = true;
+      }
+      if (takeSide) {
+        const taken = prevDiscards.pop(); hand.push(taken);
+        await update(ref(db, `rooms/${roomKey}/game`), { [`discards/${prevSeat}`]: prevDiscards, [`hands/${seat}`]: hand, phase: 'play', tookFromSide: true, sideTile: taken, sideFromSeat: prevSeat });
+      } else {
+        const deck = [...(g.deck || [])]; if (!deck.length) return await finishRoundByDeckEmpty();
+        hand.push(deck.pop());
+        await update(ref(db, `rooms/${roomKey}/game`), { deck, [`hands/${seat}`]: hand, phase: 'play', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
+      }
+      return;
+    }
+
+    if (!g.opened[seat]) {
+      const bSeri = findBestSeriGroups(hand, g.indicator);
+      if (bSeri.total >= reqPts && bSeri.melds.length) return await executeOpenForSeat(seat, 'seri', bSeri.melds, bSeri.total, calcSeriReward(bSeri.total), false, false);
+      const bPair = findBestPairs(hand, g.indicator);
+      if (bPair.pairs.length >= reqPairs) return await executeOpenForSeat(seat, 'cift', bPair.pairs, bPair.pairs.length, bPair.pairs.length >= 9 ? -202 : (bPair.pairs.length >= 7 ? -101 : 0), false, false);
+    } else {
+      const melds = g.melds || [];
+      for (let mIdx = 0; mIdx < melds.length; mIdx++) {
+        for (const t of hand) {
+          if (canProcessTileToMeld(t, melds[mIdx], g.indicator) && await executeProcessForSeat(seat, t, mIdx)) return;
+        }
+      }
+      if (g.openedType[seat] === 'seri') {
+        const bSeri = findBestSeriGroups(hand, g.indicator);
+        if (bSeri.melds.length) return await executeOpenForSeat(seat, 'seri', bSeri.melds, bSeri.total, 0, false, true);
+        if (hasAnyCiftOpener(g)) {
+          const bPair = findBestPairs(hand, g.indicator);
+          if (bPair.pairs.length) return await executeOpenForSeat(seat, 'cift', bPair.pairs, bPair.pairs.length, 0, false, true);
+        }
+      } else if (g.openedType[seat] === 'cift') {
+        const bPair = findBestPairs(hand, g.indicator);
+        if (bPair.pairs.length) return await executeOpenForSeat(seat, 'cift', bPair.pairs, bPair.pairs.length, 0, false, true);
+      }
+    }
+
+    if (!hand.length) return await completeRound(seat, false, g.openedType?.[seat] === 'cift', false);
+    if (hand.length === 1) return await completeRound(seat, isRealOkey(hand[0], g.indicator), g.openedType?.[seat] === 'cift', false);
+
+    const bSeri = findBestSeriGroups(hand, g.indicator);
+    let cand = bSeri.leftovers.length ? bSeri.leftovers : hand;
+    let safe = cand.filter(t => !isRealOkey(t, g.indicator) && !isTilePlayableOnTable(t, g.melds, g.indicator));
+    if (!safe.length) safe = cand.filter(t => !isRealOkey(t, g.indicator));
+    if (!safe.length) safe = cand;
+    safe.sort((a, b) => {
+      const na = effTile(a, g.indicator).num, nb = effTile(b, g.indicator).num;
+      if (g.opened[seat]) return nb - na;
+      return (na < 7 ? 0 : 1) - (nb < 7 ? 0 : 1) || na - nb;
+    });
+    const disc = (lvl() === 'easy' ? hand[Math.floor(Math.random() * hand.length)] : safe[0]), newHand = hand.filter(t => t.id !== disc.id), dList = [...(g.discards?.[seat] || []), disc];
+    await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: newHand, [`discards/${seat}`]: dList, turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
+  } catch (err) {
+    console.error('Bot hatası, güvenli atış:', err);
+    const hand = [...(g.hands?.[seat] || [])];
+    if (hand.length) {
+      const disc = hand.pop(), dList = [...(g.discards?.[seat] || []), disc];
+      await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: hand, [`discards/${seat}`]: dList, turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw' });
+    }
+  } finally { botBusy = false; }
+}
+
+// AFK BOT DEVRALMA, TEPKİ MENÜSÜ & LOBİ
+function onRoomData() {
+  for (const k of ['players', 'specs']) for (const v of Object.values(roomData[k] || {})) if (v) v.name = String(v.name || '').replace(/[<>&"'`]/g, '');
+  if (roomKey && myName) {
+    set(ref(db, `rooms/${roomKey}/presence/${myId}`), {
+      online: true, lastSeen: serverTimestamp(), name: myName,
+      role: myRole || '', seat: mySeat, joinedAt: myJoinedAt, clientId: myClientId
+    }).catch(() => {});
+  }
+  const me = roomData.players?.[mySeat];
+  const belongsToMe = me && (me.id === myId || me.origId === myId || (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)));
+  if (myRole === 'player' && mySeat >= 0 && (!me || me.isBot || me.id !== myId) && (belongsToMe || !me || me.isBot) && !restoring) {
+    restoring = true;
+    if (myRole === 'spec' && mySeat >= 0) remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`)).catch(() => {});
+    set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
+      id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt
+    }).then(() => {
+      if (me?.isBot) toast('🔄 Koltuğunu geri aldın!');
+    }).finally(() => { restoring = false; });
+  }
+}
+async function takeover(seat) {
+  const p = roomData.players?.[seat]; if (!p || p.isBot) return;
+  await set(ref(db, `rooms/${roomKey}/players/${seat}`), { id: 'bot_' + seat, name: p.name + ' (Bot)', isBot: true, origId: p.id, origClientId: p.clientId || '', origName: p.name });
+  toast(`🤖 ${p.name} yerine bot oturdu.`);
+}
+
+
+async function sendReact(t) { await set(ref(db, `rooms/${roomKey}/react`), { name: myName, text: t, ts: Date.now() }); }
+function closePop() { document.getElementById('xPop').style.display = 'none'; activePopMode = null; }
+function openPop(mode, items) {
+  const pop = document.getElementById('xPop');
+  if (activePopMode === mode && pop.style.display === 'flex') { closePop(); return; }
+  activePopMode = mode;
+  pop.innerHTML = '';
+  items.forEach(([t, f]) => {
+    const el = document.createElement('button');
+    el.className = 'btn-secondary'; el.textContent = t;
+    el.onclick = (e) => { e.stopPropagation(); closePop(); f(); };
+    pop.appendChild(el);
+  });
+  const cls = document.createElement('button');
+  cls.className = 'btn-danger'; cls.textContent = '×';
+  cls.onclick = (e) => { e.stopPropagation(); closePop(); };
+  pop.appendChild(cls);
+  pop.style.display = 'flex';
+}
+window.toggleReactPop = (e) => {
+  e.stopPropagation();
+  openPop('react', ['😂', '🔥', '👏', '😱', '☕ Çay', 'Okey!', 'Hadi at!', 'Eline sağlık'].map(t => [t, () => sendReact(t)]));
+};
+window.toggleBotPop = (e) => {
+  e.stopPropagation();
+  const list = [0, 1, 2, 3].filter(i => roomData?.players?.[i] && !roomData.players[i].isBot).map(i => ['🤖 ' + roomData.players[i].name, () => takeover(i)]);
+  if (!list.length) return toast('Bot devralacak oyuncu yok.');
+  openPop('bot', list);
+};
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('xPop');
+  if (pop.style.display === 'flex' && !pop.contains(e.target)) closePop();
+});
+
+function checkReact() {
+  document.getElementById('xBot').style.display = isHost ? '' : 'none';
+  if (roomData.status === 'playing') { window._endShown = null; closeModal('finalModal'); }
+  const r = roomData.react;
+  if (r && r.ts > lastReactTs) {
+    lastReactTs = r.ts;
+    if (Date.now() - r.ts < 8000) {
+      const m = document.getElementById('xMsg'); m.textContent = `${r.name}: ${r.text}`; m.style.display = 'block';
+      clearTimeout(window._xm); window._xm = setTimeout(() => m.style.display = 'none', 3200);
+    }
+  }
+}
+
+function lobbyExtras() {
+  const card = document.querySelector('#seatScreen .card'); if (!card) return;
+  let x = document.getElementById('xLobby');
+  if (!x) { x = document.createElement('div'); x.id = 'xLobby'; x.style.cssText = 'margin-top:10px;font-size:12.5px;display:flex;flex-direction:column;gap:6px'; card.appendChild(x); }
+  const c = R(), ck = (v) => v ? 'checked' : '';
+  x.innerHTML = '<button class="btn-secondary" id="xInv">🔗 Davet Bağlantısı Paylaş</button>' +
+    (isHost ? `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="xS" ${ck(c.seven)} style="width:auto"> 7+ taş yedirme cezası</label>
+    <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="xI" ${ck(c.islek)} style="width:auto"> İşler taş atma cezası</label>
+    <label style="display:flex;align-items:center;gap:6px">Bot seviyesi <select id="xL" style="width:auto;padding:4px 8px;font-size:12px"><option value="normal">Normal</option><option value="easy">Kolay</option></select></label>` : '');
+  x.querySelector('#xInv').onclick = async () => {
+    const u = location.origin + location.pathname + '?oda=' + encodeURIComponent(roomData.config.passWord);
+    try { if (navigator.share) await navigator.share({ title: 'Kahvehane 101 Okey', url: u }); else { await navigator.clipboard.writeText(u); toast('Davet bağlantısı kopyalandı!'); } } catch {}
+  };
+  if (isHost) {
+    x.querySelector('#xL').value = lvl();
+    const sv = () => update(ref(db, `rooms/${roomKey}/config`), {
+      rules: { seven: x.querySelector('#xS').checked, islek: x.querySelector('#xI').checked },
+      botLevel: x.querySelector('#xL').value
+    });
+    x.querySelectorAll('input,select').forEach(e => e.onchange = sv);
+  }
+}
+const inviteKey = new URLSearchParams(location.search).get('oda');
+if (inviteKey) setTimeout(() => { if (!roomKey) { document.getElementById('joinPass').value = inviteKey; checkPassAndNext('join'); } }, 1200);
+
+// WEBRTC SESLİ SOHBET (iOS SAFARI + ANDROID CHROME UYUMLU)
+const iceQueues = {};
+
+function unlockRemoteAudios() {
+  document.querySelectorAll('#audioContainer audio').forEach(a => {
+    if (a.paused && a.srcObject) a.play().catch(() => {});
+  });
+}
+
+async function flushIceQueue(peerId, pc) {
+  const q = iceQueues[peerId];
+  if (!q || !q.length || !pc.remoteDescription) return;
+  iceQueues[peerId] = [];
+  for (const cand of q) {
+    try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+  }
+}
+
+async function initVoiceMesh() {
+  if (!roomKey) return false;
+  unlockRemoteAudios();
+  if (voiceInitialized && localStream) return true;
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    localStream.getAudioTracks().forEach(t => t.enabled = false);
+    voiceInitialized = true;
+
+    const myPeerRef = ref(db, `rooms/${roomKey}/voicePeers/${myId}`);
+    await set(myPeerRef, { ts: serverTimestamp() });
+    try { onDisconnect(myPeerRef).remove(); } catch {}
+
+    onChildAdded(ref(db, `rooms/${roomKey}/voiceSignals/${myId}`), async (snap) => {
+      const msg = snap.val();
+      try { await remove(snap.ref); } catch {}
+      if (!msg?.from || msg.from === myId) return;
+      const pc = getOrCreatePeer(msg.from, false);
+      if (msg.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+        await flushIceQueue(msg.from, pc);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        await push(ref(db, `rooms/${roomKey}/voiceSignals/${msg.from}`), { from: myId, answer: ans });
+      } else if (msg.answer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        await flushIceQueue(msg.from, pc);
+      } else if (msg.candidate) {
+        if (pc.remoteDescription) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+        } else {
+          if (!iceQueues[msg.from]) iceQueues[msg.from] = [];
+          iceQueues[msg.from].push(msg.candidate);
+        }
+      }
+    });
+
+    onChildAdded(ref(db, `rooms/${roomKey}/voicePeers`), (snap) => {
+      const peerId = snap.key;
+      if (!peerId || peerId === myId) return;
+      if (!peers[peerId] && myId > peerId) {
+        getOrCreatePeer(peerId, true);
+      }
+    });
+
+    // Mevcut bağlı eşlerle bağlantıyı tazele
+    const peersSnap = await get(ref(db, `rooms/${roomKey}/voicePeers`));
+    if (peersSnap.exists()) {
+      peersSnap.forEach((child) => {
+        const peerId = child.key;
+        if (peerId && peerId !== myId && !peers[peerId] && myId > peerId) {
+          getOrCreatePeer(peerId, true);
+        }
+      });
+    }
+    return true;
+  } catch (err) {
+    toast('Mikrofon açılamadı: tarayıcı izinlerini ve ses/sessiz modunu kontrol et.');
+    return false;
+  }
+}
+
+function getOrCreatePeer(peerId, init) {
+  if (peers[peerId] && peers[peerId].connectionState !== 'closed' && peers[peerId].connectionState !== 'failed') {
+    return peers[peerId];
+  }
+  if (peers[peerId]) {
+    try { peers[peerId].close(); } catch {}
+  }
+  const pc = new RTCPeerConnection(rtcCfg);
+  peers[peerId] = pc;
+  iceQueues[peerId] = iceQueues[peerId] || [];
+
+  if (localStream) {
+    localStream.getTracks().forEach(tr => pc.addTrack(tr, localStream));
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, candidate: e.candidate }).catch(() => {});
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      delete peers[peerId];
+    }
+  };
+  pc.ontrack = (e) => {
+    let a = document.getElementById('aud_' + peerId);
+    if (!a) {
+      a = document.createElement('audio');
+      a.id = 'aud_' + peerId;
+      a.autoplay = true;
+      a.playsInline = true;
+      document.getElementById('audioContainer').appendChild(a);
+    }
+    a.srcObject = e.streams[0];
+    a.play().catch(() => {});
+  };
+  if (init) {
+    pc.createOffer()
+      .then(async (o) => {
+        await pc.setLocalDescription(o);
+        await push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, offer: o });
+      })
+      .catch(() => {});
+  }
+  return pc;
+}
+
+window.toggleMic = async () => {
+  if (!(await initVoiceMesh())) return;
+  micEnabled = !micEnabled;
+  localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+  document.getElementById('btnMic').textContent = micEnabled ? '🎤 Açık' : '🎤';
+  unlockRemoteAudios();
+  toast(micEnabled ? '🎤 Mikrofon açıldı' : '🎤 Mikrofon kapatıldı');
+};
+window.pttStart = async () => {
+  if (!(await initVoiceMesh())) return;
+  localStream.getAudioTracks().forEach(t => t.enabled = true);
+  document.getElementById('btnPTT').style.background = '#15803d';
+  unlockRemoteAudios();
+};
+window.pttEnd = () => {
+  if (!localStream) return;
+  localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+  document.getElementById('btnPTT').style.background = '';
+};
+window.toggleFullscreen = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); };
+</script>
+</body>
+</html>
