@@ -656,7 +656,7 @@
 <!-- 1. GİRİŞ -->
 <div id="entryScreen" class="screen active">
   <div class="card">
-    <h1>🎴 Kahvehane 101 Okey</h1>
+    <h1>🎴 Kahvehane 101 Okey <small style="font-size:11px;opacity:.7;font-weight:600">v17</small></h1>
     <div class="tabs" id="adminTabs">
       <button id="tabJoin" class="active" onclick="switchTab('join')">Odaya Katıl</button>
       <button id="tabCreate" onclick="switchTab('create')">Oda Kur (Yönetici)</button>
@@ -689,6 +689,15 @@
           <select id="cfgCheat"><option value="1">Açık (Blöf / Göz At)</option><option value="0">Kapalı (Ciddi)</option></select>
         </div>
       </div>
+      <details style="margin:6px 0 8px;background:#0c1f28;border:1px solid #355868;border-radius:8px;padding:7px 10px">
+        <summary style="cursor:pointer;font-size:12px;color:#7dd3fc;font-weight:700">📡 Gelişmiş: Özel TURN Sunucusu (İsteğe Bağlı)</summary>
+        <div style="font-size:11px;color:#94a3b8;margin:5px 0 7px">Varsayılan ücretsiz TURN zaten tanımlıdır. Kendi Metered/Cloudflare TURN bilgini girersen tüm oda otomatik kullanır.</div>
+        <div class="field"><label>TURN URL (Örn: turn:global.relay.metered.ca:443)</label><input id="cfgTurnUrl" placeholder="Boş bırakılabilir..." autocomplete="off"></div>
+        <div class="row">
+          <div class="field"><label>Kullanıcı Adı</label><input id="cfgTurnUser" placeholder="Opsiyonel" autocomplete="off"></div>
+          <div class="field"><label>Şifre (Credential)</label><input id="cfgTurnPass" type="password" placeholder="Opsiyonel" autocomplete="off"></div>
+        </div>
+      </details>
       <button class="btn-primary" onclick="checkPassAndNext('create')">Odayı Kur →</button>
     </div>
     <div class="admin-trigger" id="adminTriggerLink" onclick="openAdminUnlock()">🔐 Yönetici Girişi</div>
@@ -758,7 +767,8 @@
       <button class="btn-secondary" onclick="openStatsModal()" title="Liderlik ve İstatistikler">📊</button>
       <button class="btn-secondary" id="btnSfx" onclick="toggleSfx()" title="Ses Efektleri">🔊</button>
       <button class="btn-secondary" id="btnVib" onclick="toggleVib()" title="Titreşim">📳</button>
-      <button class="btn-secondary" id="btnMic" onclick="toggleMic()">🎤</button>
+      <button class="btn-secondary" id="btnSpk" onclick="toggleSpeaker()" title="Sesli Sohbeti Dinle/Kapat">🎧</button>
+      <button class="btn-secondary" id="btnMic" onclick="toggleMic()" title="Mikrofonu Aç/Kapat">🎤</button>
       <button class="btn-secondary" id="btnPTT" onmousedown="pttStart()" onmouseup="pttEnd()" ontouchstart="pttStart()" ontouchend="pttEnd()">🎙️</button>
       <button class="btn-secondary" id="xReact" onclick="toggleReactPop(event)">💬</button>
       <button class="btn-secondary" id="btnTrollOpen" style="display:none;background:#7e22ce" onclick="openTrollModal()">😈</button>
@@ -989,18 +999,19 @@ if (!myClientId) { myClientId = 'c_' + Math.random().toString(36).slice(2, 12); 
 let myJoinedAt = parseInt(sessionStorage.getItem('okey101_joined') || '0');
 if (!myJoinedAt) { myJoinedAt = Date.now(); sessionStorage.setItem('okey101_joined', String(myJoinedAt)); }
 
-// Kalıcı oyuncu tercihleri (Ses & Titreşim)
-let userPrefs = { sfx: true, vib: true };
-try { userPrefs = { sfx: true, vib: true, ...JSON.parse(localStorage.getItem('okey101_prefs') || '{}') }; } catch {}
-let sfxEnabled = userPrefs.sfx !== false, vibEnabled = userPrefs.vib !== false;
+// Kalıcı oyuncu tercihleri (Ses, Titreşim & Sohbet Dinleme)
+let userPrefs = { sfx: true, vib: true, spk: true };
+try { userPrefs = { sfx: true, vib: true, spk: true, ...JSON.parse(localStorage.getItem('okey101_prefs') || '{}') }; } catch {}
+let sfxEnabled = userPrefs.sfx !== false, vibEnabled = userPrefs.vib !== false, spkEnabled = userPrefs.spk !== false;
 
 function savePrefs() {
-  try { localStorage.setItem('okey101_prefs', JSON.stringify({ sfx: sfxEnabled, vib: vibEnabled })); } catch {}
+  try { localStorage.setItem('okey101_prefs', JSON.stringify({ sfx: sfxEnabled, vib: vibEnabled, spk: spkEnabled })); } catch {}
 }
 function syncPrefButtons() {
-  const bs = document.getElementById('btnSfx'), bv = document.getElementById('btnVib');
+  const bs = document.getElementById('btnSfx'), bv = document.getElementById('btnVib'), bk = document.getElementById('btnSpk');
   if (bs) bs.textContent = sfxEnabled ? '🔊' : '🔇';
   if (bv) bv.textContent = vibEnabled ? '📳' : '📴';
+  if (bk) bk.textContent = spkEnabled ? '🎧' : '🔇🎧';
 }
 function vibrate(ms) { if (vibEnabled) navigator.vibrate?.(ms); }
 
@@ -1013,26 +1024,66 @@ function esc(str) {
 
 let roomKey = '', myName = '', isHost = false, isAdminUnlocked = false, myRole = null, mySeat = -1;
 let roomData = null, rack = new Array(RACK_SIZE).fill(null);
-let selectedSlot = -1, flipOkey = false, lastTrollTs = 0, watchingSeat = -1;
+let selectedSlot = -1, flipOkey = false, lastTrollTs = 0, watchingSeat = -1, lastRackRound = -1;
 let pendingReqKey = null, pendingReqObj = null, countdownTimer = null, turnTimerInterval = null, lastTimeoutHandledTs = 0;
-let presenceSetupKey = '', heartbeatInterval = null, hostClaimBusy = false, statsRecordedKey = '', roomUnsub = null, subscribedRoomKey = '';
-let dragState = null, lastDragEndTs = 0, pendingRackRender = false, botBusy = false, botLastActivityTs = 0, botScheduledKey = '';
+let presenceSetupKey = '', heartbeatInterval = null, connectedUnsub = null, hostClaimBusy = false, nextRoundBusy = false, statsRecordedKey = '', roomUnsub = null, subscribedRoomKey = '';
+let dragState = null, lastDragEndTs = 0, pendingRackRender = false, botBusy = false, botLastActivityTs = 0, botScheduledKey = '', manualBotNotified = false;
 let audioCtx = null, lastTurnWasMine = false;
-let localStream = null, micEnabled = false, voiceInitialized = false;
+let localStream = null, micEnabled = false, voiceMeshJoined = false, voiceSignalsUnsub = null, voicePeersUnsub = null;
 let lastReactTs = 0, restoring = false, activePopMode = null;
-const peers = {}, rtcCfg = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const peers = {}, makingOffer = {}, iceQueues = {};
+// Mobil ağlar (4G/5G/CGNAT) için çoklu STUN + varsayılan TURN sunucuları
+const BASE_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.relay.metered.ca:80' },
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+];
+function getRtcCfg() {
+  const servers = [...BASE_ICE_SERVERS];
+  const ct = roomData?.config?.turn;
+  if (ct && ct.urls) {
+    const entry = { urls: ct.urls };
+    if (ct.username) entry.username = ct.username;
+    if (ct.credential) entry.credential = ct.credential;
+    servers.unshift(entry);
+  }
+  return { iceServers: servers, iceCandidatePoolSize: 4 };
+}
 
 const R = () => ({ seven: true, islek: true, ...(roomData?.config?.rules || {}) });
 const lvl = () => roomData?.config?.botLevel || 'normal';
 
 function saveSession() {
   if (!roomKey) return;
-  sessionStorage.setItem('okey101_session', JSON.stringify({ roomKey, myName, myRole, mySeat, isHost, myClientId }));
+  sessionStorage.setItem('okey101_session', JSON.stringify({ roomKey, myName, myRole, mySeat, myClientId }));
 }
 function clearSession() { sessionStorage.removeItem('okey101_session'); }
 window.leaveRoom = async () => {
+  if (heartbeatInterval) { clearInterval(heartbeatInterval); heartbeatInterval = null; }
+  if (roomUnsub) { try { roomUnsub(); } catch {} roomUnsub = null; }
+  if (connectedUnsub) { try { connectedUnsub(); } catch {} connectedUnsub = null; }
+  if (voiceSignalsUnsub) { try { voiceSignalsUnsub(); } catch {} voiceSignalsUnsub = null; }
+  if (voicePeersUnsub) { try { voicePeersUnsub(); } catch {} voicePeersUnsub = null; }
+  Object.values(peers).forEach(pc => { try { pc.close(); } catch {} });
+  if (localStream) { localStream.getTracks().forEach(t => { try { t.stop(); } catch {} }); localStream = null; }
   try {
-    if (roomKey) await update(ref(db, `rooms/${roomKey}/presence/${myId}`), { online: false, offlineSince: serverTimestamp() });
+    if (roomKey) {
+      await remove(ref(db, `rooms/${roomKey}/presence/${myId}`)).catch(() => {});
+      await remove(ref(db, `rooms/${roomKey}/voicePeers/${myId}`)).catch(() => {});
+      if (roomData?.status === 'lobby') {
+        if (myRole === 'player' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/players/${mySeat}`)).catch(() => {});
+        if (myRole === 'spec' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`)).catch(() => {});
+      } else if (myRole === 'spec' && mySeat >= 0) {
+        await remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`)).catch(() => {});
+      } else if (myRole === 'player' && mySeat >= 0) {
+        await set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
+          id: 'bot_' + mySeat, name: (myName || 'Oyuncu') + ' (Bot)', isBot: true, leftIntentionally: true
+        }).catch(() => {});
+      }
+    }
   } catch {}
   clearSession(); location.reload();
 };
@@ -1103,7 +1154,7 @@ function secureRandom() {
         if (seatMatch) {
           roomKey = saved.roomKey; myName = saved.myName;
           myRole = saved.myRole; mySeat = saved.mySeat;
-          isHost = d.config?.hostId === myId || saved.isHost;
+          isHost = d.config?.hostId === myId;
           subscribeRoom();
           toast('🔄 Kaldığın masaya otomatik bağlandın!');
         } else clearSession();
@@ -1160,7 +1211,17 @@ window.checkPassAndNext = async (action) => {
     if ((await get(ref(db, `rooms/${key}`))).exists() && !confirm('Bu şifreyle bir oda zaten var. Üzerine yazılsın mı?')) return;
     roomKey = key; isHost = true;
     await set(ref(db, `rooms/${roomKey}`), {
-      config: { passWord: raw.trim(), mode: document.getElementById('cfgMode').value, maxRounds: parseInt(document.getElementById('cfgRounds').value), timer: parseInt(document.getElementById('cfgTimer').value), cheat: document.getElementById('cfgCheat').value === '1', hostId: myId },
+      config: {
+        passWord: raw.trim(), mode: document.getElementById('cfgMode').value,
+        maxRounds: parseInt(document.getElementById('cfgRounds').value),
+        timer: parseInt(document.getElementById('cfgTimer').value),
+        cheat: document.getElementById('cfgCheat').value === '1', hostId: myId,
+        turn: document.getElementById('cfgTurnUrl').value.trim() ? {
+          urls: document.getElementById('cfgTurnUrl').value.trim(),
+          username: document.getElementById('cfgTurnUser').value.trim(),
+          credential: document.getElementById('cfgTurnPass').value.trim()
+        } : null
+      },
       status: 'lobby', players: {}, specs: {}, round: 0, yazboz: []
     });
     showScreen('nameScreen');
@@ -1188,12 +1249,24 @@ function setupPresence() {
   if (!roomKey || presenceSetupKey === roomKey) return;
   presenceSetupKey = roomKey;
   const pRef = ref(db, `rooms/${roomKey}/presence/${myId}`);
-  const writeOnline = () => set(pRef, {
-    online: true, lastSeen: serverTimestamp(), name: myName || '',
-    role: myRole || '', seat: mySeat, joinedAt: myJoinedAt, clientId: myClientId
-  }).catch(() => {});
-  writeOnline();
-  try { onDisconnect(pRef).update({ online: false, offlineSince: serverTimestamp() }); } catch {}
+  const writeOnlineAndDisconnect = () => {
+    if (!roomKey) return;
+    try { onDisconnect(pRef).update({ online: false, offlineSince: serverTimestamp() }); } catch {}
+    set(pRef, {
+      online: true, lastSeen: serverTimestamp(), name: myName || '',
+      role: myRole || '', seat: mySeat, joinedAt: myJoinedAt, clientId: myClientId
+    }).catch(() => {});
+    if (voiceMeshJoined) {
+      const vpRef = ref(db, `rooms/${roomKey}/voicePeers/${myId}`);
+      try { onDisconnect(vpRef).remove(); } catch {}
+      set(vpRef, { ts: serverTimestamp() }).catch(() => {});
+    }
+  };
+  if (connectedUnsub) { try { connectedUnsub(); } catch {} connectedUnsub = null; }
+  connectedUnsub = onValue(ref(db, '.info/connected'), (snap) => {
+    if (snap.val() === true) writeOnlineAndDisconnect();
+  });
+  writeOnlineAndDisconnect();
   if (heartbeatInterval) clearInterval(heartbeatInterval);
   heartbeatInterval = setInterval(() => {
     if (!roomKey) return;
@@ -1219,6 +1292,7 @@ async function checkHostFailover() {
   if (!roomData || !roomKey || hostClaimBusy) return;
   const curHostId = roomData.config?.hostId;
   if (curHostId === myId) { isHost = true; return; }
+  isHost = false;
 
   const presMap = roomData.presence || {};
   const now = serverNow();
@@ -1276,8 +1350,9 @@ function subscribeRoom() {
   roomUnsub = onValue(ref(db, `rooms/${roomKey}`), (snap) => {
     if (!snap.exists()) return;
     roomData = snap.val();
-    if (roomData.config.hostId === myId) isHost = true;
+    isHost = roomData.config?.hostId === myId;
     onRoomData();
+    if (!voiceMeshJoined && roomKey) initVoiceMesh();
     if (roomData.status === 'lobby') { showScreen('seatScreen'); renderLobby(); lobbyExtras(); }
     else if (roomData.status === 'playing' || roomData.status === 'round_end') {
       showScreen('gameScreen'); syncRackFromServer(); renderGame(); checkTroll(); checkReact(); checkRequests(); ensureLoops();
@@ -1316,10 +1391,19 @@ function renderLobby() {
 }
 
 async function pickSeat(role, idx) {
-  if (myRole === 'player' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/players/${mySeat}`));
-  if (myRole === 'spec' && mySeat >= 0) await remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`));
+  if (roomData?.status !== 'lobby') return;
+  const targetNode = role === 'player' ? 'players' : 'specs';
+  const prevRole = myRole, prevSeat = mySeat;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/${targetNode}/${idx}`), (cur) => {
+    if (cur && cur.id !== myId) return; // koltuk dolu, iptal
+    return { id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt };
+  });
+  if (!tx.committed) return toast('Bu koltuk az önce doldu!');
+  if (prevRole && prevSeat >= 0 && !(prevRole === role && prevSeat === idx)) {
+    const oldNode = prevRole === 'player' ? 'players' : 'specs';
+    await runTransaction(ref(db, `rooms/${roomKey}/${oldNode}/${prevSeat}`), (cur) => (cur && cur.id === myId) ? null : cur).catch(() => {});
+  }
   myRole = role; mySeat = idx; saveSession();
-  await set(ref(db, `rooms/${roomKey}/${role === 'player' ? 'players' : 'specs'}/${idx}`), { id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt });
   if (roomKey) update(ref(db, `rooms/${roomKey}/presence/${myId}`), { online: true, lastSeen: serverTimestamp(), role, seat: idx, name: myName }).catch(() => {});
 }
 
@@ -1329,8 +1413,8 @@ window.fillBots = async () => {
   toast('Boş koltuklara akıllı botlar oturtuldu!');
 };
 
-function buildDeck() {
-  const d = []; let uid = 1;
+function buildDeck(roundNum = 1) {
+  const d = []; let uid = (roundNum || 1) * 1000 + 1;
   for (let k = 0; k < 2; k++) for (const c of COLORS) for (let n = 1; n <= 13; n++) d.push({ id: uid++, color: c, num: n, fake: false });
   d.push({ id: uid++, color: 'fake', num: 0, fake: true }, { id: uid++, color: 'fake', num: 0, fake: true });
   for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(secureRandom() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
@@ -1338,26 +1422,39 @@ function buildDeck() {
 }
 
 window.startGame = async () => {
+  if (!isHost) return toast('Sadece yönetici oyunu başlatabilir.');
   if (!roomData.players || Object.keys(roomData.players).length < 4) return toast('Başlamak için 4 oyuncu koltuğu da dolu olmalı.');
-  await startNewRound(1, []);
+  await startNewRound(1, [], true);
 };
 
-async function startNewRound(roundNum, prevYazboz) {
-  const deck = buildDeck();
-  const indicator = deck.splice(deck.findIndex(t => !t.fake), 1)[0];
-  const hands = { 0: [], 1: [], 2: [], 3: [] };
-  const startSeat = (roundNum - 1) % 4;
-  for (let s = 0; s < 4; s++) hands[s] = deck.splice(0, s === startSeat ? 22 : 21);
-  await update(ref(db, `rooms/${roomKey}`), {
-    status: 'playing', round: roundNum, roundEndAt: null, yazboz: prevYazboz || [],
-    game: {
-      deck, indicator, hands, discards: { 0:[], 1:[], 2:[], 3:[] }, melds: [],
-      opened: { 0:false, 1:false, 2:false, 3:false }, openedType: { 0:'', 1:'', 2:'', 3:'' },
-      minSeriPts: 101, minPairs: 5, lastOpenerSeat: -1, turn: startSeat, turnStartTs: serverTimestamp(), phase: 'play',
-      tookFromSide: false, sideTile: null, sideFromSeat: -1,
-      roundPenalties: { 0:0, 1:0, 2:0, 3:0 }, roundNotes: { 0:[], 1:[], 2:[], 3:[] }, cheatLog: null
-    }
-  });
+async function startNewRound(roundNum, prevYazboz, forceReset = false) {
+  if (!roomKey || nextRoundBusy) return;
+  nextRoundBusy = true;
+  try {
+    const deck = buildDeck(roundNum);
+    const indicator = deck.splice(deck.findIndex(t => !t.fake), 1)[0];
+    const hands = { 0: [], 1: [], 2: [], 3: [] };
+    const startSeat = (roundNum - 1) % 4;
+    for (let s = 0; s < 4; s++) hands[s] = deck.splice(0, s === startSeat ? 22 : 21);
+    await runTransaction(ref(db, `rooms/${roomKey}`), (room) => {
+      if (!room) return;
+      if (!forceReset && room.status === 'playing' && room.round >= roundNum) return;
+      room.status = 'playing';
+      room.round = roundNum;
+      room.roundEndAt = null;
+      room.yazboz = prevYazboz || [];
+      room.game = {
+        deck, indicator, hands, discards: { 0:[], 1:[], 2:[], 3:[] }, melds: [],
+        opened: { 0:false, 1:false, 2:false, 3:false }, openedType: { 0:'', 1:'', 2:'', 3:'' },
+        minSeriPts: 101, minPairs: 5, lastOpenerSeat: -1, turn: startSeat, turnStartTs: serverTimestamp(), phase: 'play',
+        tookFromSide: false, sideTile: null, sideFromSeat: -1,
+        roundPenalties: { 0:0, 1:0, 2:0, 3:0 }, roundNotes: { 0:[], 1:[], 2:[], 3:[] }, cheatLog: null
+      };
+      return room;
+    });
+  } finally {
+    nextRoundBusy = false;
+  }
 }
 
 function ensureLoops() {
@@ -1367,6 +1464,21 @@ function ensureLoops() {
     checkHostFailover();
 
     const badge = document.getElementById('timerBadge');
+
+    // El sonu kilitlenme koruması: geri sayım sırasında host değiştiyse yeni host eli başlatır
+    if (roomData.status === 'round_end' && roomData.roundEndAt && serverNow() > roomData.roundEndAt + 1200) {
+      const maxR = roomData.config?.maxRounds || 0;
+      if (maxR > 0 && roomData.round >= maxR) {
+        if (!document.getElementById('finalModal').classList.contains('active')) {
+          await recordStatsIfNeeded(true);
+          openFinalModal();
+        }
+      } else if (isHost && !nextRoundBusy) {
+        closeYazboz();
+        await startNewRound(roomData.round + 1, roomData.yazboz);
+      }
+    }
+
     if (roomData.status !== 'playing' || !roomData.game) { badge.style.display = 'none'; return; }
     const g = roomData.game;
 
@@ -1377,15 +1489,24 @@ function ensureLoops() {
       const off = getPlayerOfflineInfo(p);
       if (off.offline) {
         if (isHost && off.secLeft === 0) {
-          await takeover(s);
+          await takeover(s, false);
           return;
         }
         updateOfflineBadgeText(s, off.secLeft);
       }
     }
 
-    if (isHost && roomData.players?.[g.turn]?.isBot && !botBusy && Date.now() - botLastActivityTs > 2500) {
-      botLastActivityTs = Date.now(); runBotTurn(g.turn);
+    // Bot deadlock koruması: botBusy 8 saniyeden uzun takılırsa zorla sıfırla
+    if (botBusy && Date.now() - botLastActivityTs > 8000) {
+      botBusy = false;
+      botScheduledKey = '';
+    }
+    if (roomData.players?.[g.turn]?.isBot && isHost) {
+      if (!botBusy && Date.now() - botLastActivityTs > 2000) {
+        botScheduledKey = '';
+        botLastActivityTs = Date.now();
+        runBotTurn(g.turn);
+      }
     }
     if (!roomData.config?.timer) { badge.style.display = 'none'; return; }
     const limit = roomData.config.timer, startTs = g.turnStartTs || serverNow();
@@ -1394,15 +1515,14 @@ function ensureLoops() {
     badge.style.display = 'inline-block'; badge.textContent = `⏱️ ${rem}s`;
     badge.classList.toggle('timer-danger', rem <= 5);
 
-    // Kendi sıramızda süre 0 olunca hemen oyna; kopan/yanıt vermeyen oyuncu için host 2sn sonra direkt devralıp oynar (20sn bekleme yok!)
     if (rem === 0 && lastTimeoutHandledTs !== startTs) {
       const turnPlayer = roomData.players?.[g.turn];
       if (myRole === 'player' && g.turn === mySeat) {
         lastTimeoutHandledTs = startTs;
-        await autoPlayOnTimeoutForSeat(mySeat);
+        await autoPlayOnTimeoutForSeat(mySeat, startTs);
       } else if (isHost && turnPlayer && !turnPlayer.isBot && elapsed >= limit + 2) {
         lastTimeoutHandledTs = startTs;
-        await autoPlayOnTimeoutForSeat(g.turn);
+        await autoPlayOnTimeoutForSeat(g.turn, startTs);
       }
     }
   }, 500);
@@ -1413,36 +1533,56 @@ function updateOfflineBadgeText(seat, secLeft) {
   if (el) el.textContent = `🔴 Koptu (${secLeft}s)`;
 }
 
-async function autoPlayOnTimeoutForSeat(seat) {
+async function autoPlayOnTimeoutForSeat(seat, expectedStartTs) {
   if (!isPlaying()) return;
-  const g = roomData.game; if (!g || g.turn !== seat) return;
-  let deck = [...(g.deck || [])], hand = [...(g.hands?.[seat] || [])];
-  const upd = {};
-  // Açmamış oyuncu yandan taş alıp süre aşımına düştüyse taşı geri bırakıp desteden çek
-  if (g.phase === 'play' && !g.opened?.[seat] && g.tookFromSide && g.sideTile && g.sideFromSeat >= 0) {
-    hand = hand.filter(t => t.id !== g.sideTile.id);
-    upd[`discards/${g.sideFromSeat}`] = [...(g.discards?.[g.sideFromSeat] || []), g.sideTile];
-    if (!deck.length) return finishRoundByDeckEmpty();
-    hand.push(deck.pop());
-  } else if (g.phase === 'draw') {
-    if (!deck.length) return finishRoundByDeckEmpty();
-    hand.push(deck.pop());
-  }
-  const disc = hand.pop(), seatDiscards = [...(g.discards?.[seat] || []), disc];
-  if (seat === mySeat) selectedSlot = -1;
-  if (!hand.length) return completeRound(seat, isRealOkey(disc, g.indicator), g.openedType?.[seat] === 'cift', false);
-  Object.assign(upd, {
-    deck, [`hands/${seat}`]: hand, [`discards/${seat}`]: seatDiscards,
-    turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw',
-    tookFromSide: false, sideTile: null, sideFromSeat: -1
+  let deckEmpty = false, finishedTile = null, finishedByCift = false;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== seat) return;
+    if (expectedStartTs && g.turnStartTs !== expectedStartTs) return;
+    let deck = [...(g.deck || [])];
+    let hand = [...(g.hands?.[seat] || [])];
+    if (!g.discards) g.discards = { 0:[], 1:[], 2:[], 3:[] };
+    if (g.phase === 'play' && !g.opened?.[seat] && g.tookFromSide && g.sideTile && g.sideFromSeat >= 0) {
+      hand = hand.filter(t => t.id !== g.sideTile.id);
+      g.discards[g.sideFromSeat] = [...(g.discards[g.sideFromSeat] || []), g.sideTile];
+      if (!deck.length) { deckEmpty = true; return; }
+      hand.push(deck.pop());
+    } else if (g.phase === 'draw') {
+      if (!deck.length) { deckEmpty = true; return; }
+      hand.push(deck.pop());
+    }
+    if (!hand.length) return;
+    const disc = hand.pop();
+    g.deck = deck;
+    if (!g.hands) g.hands = {};
+    g.hands[seat] = hand;
+    g.discards[seat] = [...(g.discards[seat] || []), disc];
+    g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+    if (!hand.length) {
+      finishedTile = disc;
+      finishedByCift = g.openedType?.[seat] === 'cift';
+      return g;
+    }
+    g.turn = (seat + 1) % 4;
+    g.turnStartTs = serverTimestamp();
+    g.phase = 'draw';
+    return g;
   });
-  await update(ref(db, `rooms/${roomKey}/game`), upd);
+  if (deckEmpty) return finishRoundByDeckEmpty();
+  if (!tx.committed) return;
+  if (seat === mySeat) selectedSlot = -1;
+  if (finishedTile) return completeRound(seat, isRealOkey(finishedTile, roomData.game?.indicator), finishedByCift, false);
   playSfx('clack');
   const nm = (roomData.players?.[seat]?.name || 'Oyuncu').replace(' (Bot)', '');
   toast(seat === mySeat ? '⏱️ Süre doldu! Otomatik taş atıldı.' : `⏱️ ${nm} süre aşımı — otomatik taş atıldı.`);
 }
 
 function syncRackFromServer() {
+  if (roomData?.round !== lastRackRound) {
+    lastRackRound = roomData?.round ?? -1;
+    rack = new Array(RACK_SIZE).fill(null);
+    selectedSlot = -1;
+  }
   if (myRole === 'spec') {
     rack = new Array(RACK_SIZE).fill(null);
     if (watchingSeat >= 0 && roomData.game?.hands?.[watchingSeat]) {
@@ -1450,15 +1590,26 @@ function syncRackFromServer() {
     }
     return;
   }
-  const serverHand = roomData.game?.hands?.[mySeat] || [], serverIds = new Set(serverHand.map(t => t.id));
-  for (let i = 0; i < RACK_SIZE; i++) if (rack[i] && !serverIds.has(rack[i].id)) rack[i] = null;
-  const localIds = new Set(rack.filter(Boolean).map(t => t.id));
+  const serverHand = roomData.game?.hands?.[mySeat] || [];
+  const serverMap = new Map(serverHand.map(t => [t.id, t]));
+  const seenIds = new Set();
+  for (let i = 0; i < RACK_SIZE; i++) {
+    if (rack[i]) {
+      const freshTile = serverMap.get(rack[i].id);
+      if (freshTile && !seenIds.has(freshTile.id)) {
+        rack[i] = freshTile;
+        seenIds.add(freshTile.id);
+      } else {
+        rack[i] = null;
+      }
+    }
+  }
   for (const t of serverHand) {
-    if (!localIds.has(t.id)) {
+    if (!seenIds.has(t.id)) {
       let empty = -1;
       for (let i = RACK_COLS; i < RACK_SIZE; i++) if (rack[i] === null) { empty = i; break; }
       if (empty === -1) empty = rack.findIndex(x => x === null);
-      if (empty >= 0) rack[empty] = t;
+      if (empty >= 0) { rack[empty] = t; seenIds.add(t.id); }
     }
   }
 }
@@ -1647,20 +1798,7 @@ function renderGame() {
   renderMeldsGrid(g.melds || [], g.indicator);
   renderRack();
 
-  if (isHost && roomData.status === 'playing' && roomData.players?.[g.turn]?.isBot) {
-    const curBotKey = `${roomData.round}_${g.turn}_${g.phase}_${(g.hands?.[g.turn] || []).length}`;
-    if (botScheduledKey !== curBotKey && !botBusy) {
-      botScheduledKey = curBotKey;
-      clearTimeout(window._botTimer);
-      botLastActivityTs = Date.now();
-      window._botTimer = setTimeout(() => {
-        window._botTimer = null;
-        runBotTurn(g.turn);
-      }, 750);
-    }
-  } else {
-    botScheduledKey = '';
-  }
+  scheduleBotIfNeeded();
 }
 
 function canProcessTileToMeld(tile, m, ind) {
@@ -1949,9 +2087,12 @@ function validateSeriGroup(grp, ind) {
   if (grp.length < 3 || grp.length > 13) return { valid: false, pts: 0 };
   const jokers = grp.filter(t => isRealOkey(t, ind)), normals = grp.filter(t => !isRealOkey(t, ind)).map(t => effTile(t, ind));
   if (!normals.length) return { valid: false, pts: 0 };
+  let bestRes = { valid: false, pts: 0 };
   if (grp.length <= 4) {
     const num = normals[0].num;
-    if (normals.every(t => t.num === num) && new Set(normals.map(t => t.color)).size === normals.length) return { valid: true, pts: num * grp.length, kind: 'set' };
+    if (normals.every(t => t.num === num) && new Set(normals.map(t => t.color)).size === normals.length) {
+      bestRes = { valid: true, pts: num * grp.length, kind: 'set' };
+    }
   }
   const col = normals[0].color;
   if (normals.every(t => t.color === col)) {
@@ -1962,11 +2103,16 @@ function validateSeriGroup(grp, ind) {
         const remJ = jokers.length - gaps;
         let start = nums[0], end = nums[nums.length - 1], addH = Math.min(remJ, 13 - end);
         end += addH; start -= (remJ - addH);
-        if (start >= 1 && end <= 13) return { valid: true, pts: ((start + end) * (end - start + 1)) / 2, kind: 'run' };
+        if (start >= 1 && end <= 13) {
+          const runPts = ((start + end) * (end - start + 1)) / 2;
+          if (!bestRes.valid || runPts > bestRes.pts) {
+            bestRes = { valid: true, pts: runPts, kind: 'run' };
+          }
+        }
       }
     }
   }
-  return { valid: false, pts: 0 };
+  return bestRes;
 }
 function sortSeriMeld(tiles, ind) {
   const res = validateSeriGroup(tiles, ind); if (!res.valid) return tiles;
@@ -2096,48 +2242,109 @@ function findBestPairs(tiles, ind) {
 window.autoSortSeri = () => { cleanupTouchDrag(); playSfx('clack'); const r = findBestSeriGroups(rack.filter(Boolean), roomData.game.indicator); placeGroupsOnRack(r.melds, r.leftovers); renderRack(); };
 window.autoSortCift = () => { cleanupTouchDrag(); playSfx('clack'); const r = findBestPairs(rack.filter(Boolean), roomData.game.indicator); placeGroupsOnRack(r.pairs, r.leftovers); renderRack(); };
 function placeGroupsOnRack(groups, leftovers) {
-  rack = new Array(RACK_SIZE).fill(null); let pos = 0;
+  rack = new Array(RACK_SIZE).fill(null);
+  let pos = 0;
+  const overflow = [];
   for (const g of groups) {
-    const end = pos < RACK_COLS ? RACK_COLS : RACK_SIZE;
-    if (pos + g.length > end) { if (pos < RACK_COLS) pos = RACK_COLS; else break; }
-    if (pos + g.length <= RACK_SIZE) { g.forEach(t => rack[pos++] = t); if (pos < RACK_SIZE && pos !== RACK_COLS) pos++; }
+    const rowEnd = pos < RACK_COLS ? RACK_COLS : RACK_SIZE;
+    if (pos + g.length > rowEnd) {
+      if (pos < RACK_COLS && g.length <= RACK_COLS) pos = RACK_COLS;
+      else { overflow.push(...g); continue; }
+    }
+    if (pos + g.length <= RACK_SIZE) {
+      g.forEach(t => { rack[pos++] = t; });
+      if (pos < RACK_SIZE && pos !== RACK_COLS) pos++;
+    } else {
+      overflow.push(...g);
+    }
   }
+  const rest = [...overflow, ...leftovers];
+  // Önce alt sıranın kalanından yerleştir, sığmazsa ıstakadaki TÜM boş yuvaları (ara boşluklar dahil) kullan — asla taş kaybolmaz!
   let rPos = pos <= RACK_COLS ? RACK_COLS : pos;
-  for (const t of leftovers) {
-    if (rPos < RACK_SIZE) rack[rPos++] = t;
-    else for (let i = RACK_SIZE - 1; i >= 0; i--) if (rack[i] === null) { rack[i] = t; break; }
+  for (const t of rest) {
+    if (rPos < RACK_SIZE && rack[rPos] === null) {
+      rack[rPos++] = t;
+    } else {
+      let slot = -1;
+      for (let i = RACK_SIZE - 1; i >= 0; i--) { if (rack[i] === null) { slot = i; break; } }
+      if (slot >= 0) rack[slot] = t;
+    }
   }
 }
 window.toggleFlipOkey = () => { flipOkey = !flipOkey; renderRack(); };
 
-// HAMLELER
+// HAMLELER (HEPSİ RUNTRANSACTION İLE ATOMİK VE ÇAKIŞMASIZ)
+function appendRoundNote(g, seat, delta, noteText) {
+  if (!g.roundPenalties) g.roundPenalties = { 0:0, 1:0, 2:0, 3:0 };
+  if (!g.roundNotes) g.roundNotes = { 0:[], 1:[], 2:[], 3:[] };
+  if (delta) g.roundPenalties[seat] = (g.roundPenalties[seat] || 0) + delta;
+  if (noteText) {
+    const arr = notesArr(g.roundNotes[seat]);
+    arr.push(noteText);
+    g.roundNotes[seat] = arr;
+  }
+}
+
 window.drawFromDeck = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game; if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'draw') return toast('Şu an desteden taş çekemezsin.');
-  const deck = [...(g.deck || [])]; if (!deck.length) return finishRoundByDeckEmpty();
-  const hand = [...(g.hands?.[mySeat] || []), deck.pop()];
-  playSfx('clack');
-  await update(ref(db, `rooms/${roomKey}/game`), { deck, [`hands/${mySeat}`]: hand, phase: 'play', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
+  const g0 = roomData.game;
+  if (myRole !== 'player' || g0.turn !== mySeat || g0.phase !== 'draw') return toast('Şu an desteden taş çekemezsin.');
+  let deckEmpty = false;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== mySeat || g.phase !== 'draw') return;
+    const deck = [...(g.deck || [])];
+    if (!deck.length) { deckEmpty = true; return; }
+    if (!g.hands) g.hands = {};
+    g.hands[mySeat] = [...(g.hands[mySeat] || []), deck.pop()];
+    g.deck = deck;
+    g.phase = 'play'; g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+    return g;
+  });
+  if (deckEmpty) return finishRoundByDeckEmpty();
+  if (tx.committed) playSfx('clack');
 };
+
 window.drawFromSide = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game; if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'draw') return toast('Şu an yandan taş alamazsın.');
-  const prevSeat = (mySeat + 3) % 4, prevDiscards = [...(g.discards?.[prevSeat] || [])];
-  if (!prevDiscards.length) return toast('Yanda taş yok.');
-  const taken = prevDiscards.pop(), hand = [...(g.hands?.[mySeat] || []), taken];
-  playSfx('clack');
-  await update(ref(db, `rooms/${roomKey}/game`), { [`discards/${prevSeat}`]: prevDiscards, [`hands/${mySeat}`]: hand, phase: 'play', tookFromSide: true, sideTile: taken, sideFromSeat: prevSeat });
-  toast(g.opened?.[mySeat] ? 'Yandan taş aldın!' : 'Yandan taş aldın! Bu taşla elini açmalı ya da "↩️ Geri" bırakmalısın.');
+  const g0 = roomData.game;
+  if (myRole !== 'player' || g0.turn !== mySeat || g0.phase !== 'draw') return toast('Şu an yandan taş alamazsın.');
+  const prevSeat = (mySeat + 3) % 4;
+  let noSide = false;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== mySeat || g.phase !== 'draw') return;
+    const prevDiscards = [...(g.discards?.[prevSeat] || [])];
+    if (!prevDiscards.length) { noSide = true; return; }
+    const taken = prevDiscards.pop();
+    if (!g.discards) g.discards = { 0:[], 1:[], 2:[], 3:[] };
+    if (!g.hands) g.hands = {};
+    g.discards[prevSeat] = prevDiscards;
+    g.hands[mySeat] = [...(g.hands[mySeat] || []), taken];
+    g.phase = 'play'; g.tookFromSide = true; g.sideTile = taken; g.sideFromSeat = prevSeat;
+    return g;
+  });
+  if (noSide) return toast('Yanda taş yok.');
+  if (tx.committed) {
+    playSfx('clack');
+    toast(g0.opened?.[mySeat] ? 'Yandan taş aldın!' : 'Yandan taş aldın! Bu taşla elini açmalı ya da "↩️ Geri" bırakmalısın.');
+  }
 };
+
 window.returnSideTile = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game;
-  if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play' || !g.tookFromSide || g.opened?.[mySeat] || !g.sideTile || g.sideFromSeat < 0) return;
-  const newHand = (g.hands?.[mySeat] || []).filter(t => t.id !== g.sideTile.id);
-  const prevDiscards = [...(g.discards?.[g.sideFromSeat] || []), g.sideTile];
-  playSfx('clack');
-  await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${mySeat}`]: newHand, [`discards/${g.sideFromSeat}`]: prevDiscards, phase: 'draw', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
-  toast('Taşı geri bıraktın, şimdi desteden çekebilirsin.');
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play' || !g.tookFromSide || g.opened?.[mySeat] || !g.sideTile || g.sideFromSeat < 0) return;
+    const hand = [...(g.hands?.[mySeat] || [])];
+    if (!hand.some(t => t.id === g.sideTile.id)) return;
+    g.hands[mySeat] = hand.filter(t => t.id !== g.sideTile.id);
+    if (!g.discards) g.discards = { 0:[], 1:[], 2:[], 3:[] };
+    g.discards[g.sideFromSeat] = [...(g.discards[g.sideFromSeat] || []), g.sideTile];
+    g.phase = 'draw'; g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+    return g;
+  });
+  if (tx.committed) {
+    playSfx('clack');
+    toast('Taşı geri bıraktın, şimdi desteden çekebilirsin.');
+  }
 };
 
 function calcSeriReward(pts) { return pts >= 201 ? -303 : (pts >= 171 ? -202 : (pts >= 141 ? -101 : 0)); }
@@ -2181,94 +2388,118 @@ window.openHandCift = async () => {
 
 async function executeOpenForSeat(seat, type, groups, val, reward, isBluff = false, isAdditional = false) {
   if (!isPlaying()) return;
-  const g = roomData.game, usedIds = new Set(groups.flat().map(t => t.id));
-  const newHand = (g.hands?.[seat] || []).filter(t => !usedIds.has(t.id)), melds = [...(g.melds || [])];
-  groups.forEach(tiles => melds.push({ owner: seat, type, tiles: (type === 'seri' && !isBluff) ? sortSeriMeld(tiles, g.indicator) : tiles }));
+  if (isBluff && !roomData?.config?.cheat) return toast('Bu odada hile modu kapalı!');
+  const usedIds = new Set(groups.flat().map(t => t.id));
+  let sevenPenSeat = -1, emptyHandFinish = false, finishType = type;
 
-  const penJobs = [];
-  if (!isAdditional && reward < 0) {
-    penJobs.push(addPenaltyAtomic(seat, reward, `Ödül (${reward})`));
-  }
-  if (!isAdditional && g.tookFromSide && g.sideTile && !g.sideTile.fake && R().seven && g.sideTile.num >= 7 && g.sideFromSeat >= 0) {
-    const s = g.sideFromSeat;
-    penJobs.push(addPenaltyAtomic(s, 101, '7+ Taş Yedirdi (+101)'));
-    if (seat === mySeat) { playSfx('penalty'); toast(`${roomData.players?.[s]?.name || 'Rakip'} 7+ taş yedirdiği için +101 ceza aldı!`); }
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== seat || g.phase !== 'play') return;
+    const hand = [...(g.hands?.[seat] || [])];
+    const handIds = new Set(hand.map(t => t.id));
+    for (const id of usedIds) if (!handIds.has(id)) return; // bayat taş varsa iptal
+
+    const newHand = hand.filter(t => !usedIds.has(t.id));
+    const melds = [...(g.melds || [])];
+    groups.forEach(tiles => melds.push({ owner: seat, type, tiles: (type === 'seri' && !isBluff) ? sortSeriMeld(tiles, g.indicator) : tiles }));
+
+    if (!isAdditional && reward < 0) appendRoundNote(g, seat, reward, `Ödül (${reward})`);
+    if (!isAdditional && g.tookFromSide && g.sideTile && !g.sideTile.fake && R().seven && g.sideTile.num >= 7 && g.sideFromSeat >= 0) {
+      sevenPenSeat = g.sideFromSeat;
+      appendRoundNote(g, sevenPenSeat, 101, '7+ Taş Yedirdi (+101)');
+    }
+
+    g.hands[seat] = newHand;
+    g.melds = melds;
+    g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+    if (!g.opened) g.opened = { 0:false, 1:false, 2:false, 3:false };
+    if (!g.openedType) g.openedType = { 0:'', 1:'', 2:'', 3:'' };
+    if (!isAdditional) {
+      g.opened[seat] = true; g.openedType[seat] = type; g.lastOpenerSeat = seat;
+      if (type === 'seri' && !isBluff) g.minSeriPts = Math.max(g.minSeriPts || 101, val + 1);
+      if (type === 'cift' && !isBluff) g.minPairs = Math.max(g.minPairs || 5, val + 1);
+    }
+    if (isBluff) g.cheatLog = { seat, type: 'bluff', ts: serverNow() };
+    if (!newHand.length) {
+      emptyHandFinish = true;
+      finishType = isAdditional ? (g.openedType[seat] || type) : type;
+    }
+    return g;
+  });
+
+  if (!tx.committed) return;
+  if (seat === mySeat && sevenPenSeat >= 0) {
+    playSfx('penalty');
+    toast(`${roomData.players?.[sevenPenSeat]?.name || 'Rakip'} 7+ taş yedirdiği için +101 ceza aldı!`);
   }
   if (seat === mySeat) playSfx('open');
-
-  if (!newHand.length) {
-    await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: [], melds, [`opened/${seat}`]: true, [`openedType/${seat}`]: isAdditional ? (g.openedType?.[seat] || type) : type });
-    if (penJobs.length) await Promise.all(penJobs);
-    return completeRound(seat, false, (isAdditional ? g.openedType?.[seat] : type) === 'cift', !isAdditional);
-  }
-  const upd = { [`hands/${seat}`]: newHand, melds, tookFromSide: false, sideTile: null, sideFromSeat: -1 };
-  if (!isAdditional) {
-    upd[`opened/${seat}`] = true; upd[`openedType/${seat}`] = type; upd.lastOpenerSeat = seat;
-    if (type === 'seri' && !isBluff) upd.minSeriPts = Math.max(g.minSeriPts, val + 1);
-    if (type === 'cift' && !isBluff) upd.minPairs = Math.max(g.minPairs, val + 1);
-  }
-  if (isBluff) upd.cheatLog = { seat, type: 'bluff', ts: serverNow() };
-  await update(ref(db, `rooms/${roomKey}/game`), upd);
-  if (penJobs.length) await Promise.all(penJobs);
+  if (emptyHandFinish) return completeRound(seat, false, finishType === 'cift', !isAdditional);
   if (seat === mySeat) toast(isAdditional ? (type === 'cift' ? 'Çift masaya indirildi!' : 'Yeni per masaya indirildi!') : (type === 'seri' ? `Seri açtın (${format3lu(val)})!` : `${val} Çift açtın!`));
 }
 
 window.processAllPlayableTiles = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game;
-  if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play') return toast('Sıra sende değil.');
-  if (!g.opened?.[mySeat]) return toast('Taş işlemek için önce elini açmalısın.');
-  const melds = JSON.parse(JSON.stringify(g.melds || []));
-  if (!melds.length) return toast('Masada açık per yok.');
+  const g0 = roomData.game;
+  if (myRole !== 'player' || g0.turn !== mySeat || g0.phase !== 'play') return toast('Sıra sende değil.');
+  if (!g0.opened?.[mySeat]) return toast('Taş işlemek için önce elini açmalısın.');
+  if (!(g0.melds || []).length) return toast('Masada açık per yok.');
 
-  let hand = [...(g.hands?.[mySeat] || [])];
-  const penEvents = [];
   const selTileId = (selectedSlot >= 0 && rack[selectedSlot]) ? rack[selectedSlot].id : -1;
+  let movedCount = 0, stolenOkey = 0, emptyFinish = false, finishCift = false;
 
-  let movedCount = 0, stolenOkey = 0, progress = true;
-  while (progress) {
-    progress = false;
-    for (let hIdx = 0; hIdx < hand.length; hIdx++) {
-      const tile = hand[hIdx];
-      if (isRealOkey(tile, g.indicator) && tile.id !== selTileId) continue;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== mySeat || g.phase !== 'play' || !g.opened?.[mySeat]) return;
+    const melds = JSON.parse(JSON.stringify(g.melds || []));
+    if (!melds.length) return;
+    const hand = [...(g.hands?.[mySeat] || [])];
+    movedCount = 0; stolenOkey = 0;
+    let progress = true;
+    while (progress) {
+      progress = false;
+      for (let hIdx = 0; hIdx < hand.length; hIdx++) {
+        const tile = hand[hIdx];
+        if (isRealOkey(tile, g.indicator) && tile.id !== selTileId) continue;
 
-      for (let mIdx = 0; mIdx < melds.length; mIdx++) {
-        const m = melds[mIdx];
-        const okeyIdx = m.tiles.findIndex(t => isRealOkey(t, g.indicator));
-        const indIdx = m.tiles.findIndex(t => isIndicatorTile(t, g.indicator));
-        const isTileJoker = isRealOkey(tile, g.indicator) || (m.type === 'cift' && isIndicatorTile(tile, g.indicator));
+        for (let mIdx = 0; mIdx < melds.length; mIdx++) {
+          const m = melds[mIdx];
+          const okeyIdx = m.tiles.findIndex(t => isRealOkey(t, g.indicator));
+          const indIdx = m.tiles.findIndex(t => isIndicatorTile(t, g.indicator));
+          const isTileJoker = isRealOkey(tile, g.indicator) || (m.type === 'cift' && isIndicatorTile(tile, g.indicator));
 
-        if (!isTileJoker && okeyIdx >= 0) {
-          const sw = [...m.tiles], takenOkey = sw[okeyIdx]; sw[okeyIdx] = tile;
-          if (m.type === 'seri' ? validateSeriGroup(sw, g.indicator).valid : validatePairGroup(sw, g.indicator).valid) {
-            m.tiles = m.type === 'seri' ? sortSeriMeld(sw, g.indicator) : sw;
-            hand.splice(hIdx, 1); hand.push(takenOkey);
-            if (m.owner !== mySeat) penEvents.push([m.owner, 101, 'Okey Kaptırdı (+101)']);
-            movedCount++; stolenOkey++; progress = true; break;
+          if (!isTileJoker && okeyIdx >= 0) {
+            const sw = [...m.tiles], takenOkey = sw[okeyIdx]; sw[okeyIdx] = tile;
+            if (m.type === 'seri' ? validateSeriGroup(sw, g.indicator).valid : validatePairGroup(sw, g.indicator).valid) {
+              m.tiles = m.type === 'seri' ? sortSeriMeld(sw, g.indicator) : sw;
+              hand.splice(hIdx, 1); hand.push(takenOkey);
+              if (m.owner !== mySeat) appendRoundNote(g, m.owner, 101, 'Okey Kaptırdı (+101)');
+              movedCount++; stolenOkey++; progress = true; break;
+            }
+          }
+          if (!isTileJoker && m.type === 'cift' && indIdx >= 0) {
+            const sw = [...m.tiles], takenInd = sw[indIdx]; sw[indIdx] = tile;
+            if (validatePairGroup(sw, g.indicator).valid) {
+              m.tiles = sw; hand.splice(hIdx, 1); hand.push(takenInd); movedCount++; progress = true; break;
+            }
+          }
+          if (m.type === 'seri' && validateSeriGroup([...m.tiles, tile], g.indicator).valid) {
+            m.tiles = sortSeriMeld([...m.tiles, tile], g.indicator); hand.splice(hIdx, 1); movedCount++; progress = true; break;
           }
         }
-        if (!isTileJoker && m.type === 'cift' && indIdx >= 0) {
-          const sw = [...m.tiles], takenInd = sw[indIdx]; sw[indIdx] = tile;
-          if (validatePairGroup(sw, g.indicator).valid) {
-            m.tiles = sw; hand.splice(hIdx, 1); hand.push(takenInd); movedCount++; progress = true; break;
-          }
-        }
-        if (m.type === 'seri' && validateSeriGroup([...m.tiles, tile], g.indicator).valid) {
-          m.tiles = sortSeriMeld([...m.tiles, tile], g.indicator); hand.splice(hIdx, 1); movedCount++; progress = true; break;
-        }
+        if (progress) break;
       }
-      if (progress) break;
     }
-  }
+    if (movedCount === 0) return;
+    g.melds = melds;
+    g.hands[mySeat] = hand;
+    if (!hand.length) {
+      emptyFinish = true;
+      finishCift = g.openedType?.[mySeat] === 'cift';
+    }
+    return g;
+  });
 
-  if (movedCount === 0) return toast('Masaya işlenecek uygun taş yok.');
+  if (!tx.committed || movedCount === 0) return toast('Masaya işlenecek uygun taş yok.');
   selectedSlot = -1; playSfx('open');
-
-  await update(ref(db, `rooms/${roomKey}/game`), { melds, [`hands/${mySeat}`]: hand });
-  for (const [s, d, txt] of penEvents) await addPenaltyAtomic(s, d, txt);
-  if (!hand.length) {
-    return completeRound(mySeat, false, g.openedType?.[mySeat] === 'cift', false);
-  }
+  if (emptyFinish) return completeRound(mySeat, false, finishCift, false);
   toast(stolenOkey > 0 ? `⚡ ${movedCount} taş işlendi ve Okey alındı!` : `⚡ ${movedCount} işlek taş masaya işlendi!`);
 };
 
@@ -2294,45 +2525,65 @@ window.processTileToMeld = async (meldIdx) => {
 
 async function executeProcessForSeat(seat, tile, meldIdx) {
   if (!isPlaying()) return false;
-  const g = roomData.game, melds = JSON.parse(JSON.stringify(g.melds || [])), m = melds[meldIdx];
-  if (!m) return false;
-  const okeyIdx = m.tiles.findIndex(t => isRealOkey(t, g.indicator));
-  const indIdx = m.tiles.findIndex(t => isIndicatorTile(t, g.indicator));
-  const isTileJoker = isRealOkey(tile, g.indicator) || (m.type === 'cift' && isIndicatorTile(tile, g.indicator));
+  let actionType = '', ownerSeat = -1, emptyFinish = false, finishCift = false;
 
-  if (!isTileJoker && okeyIdx >= 0) {
-    const sw = [...m.tiles], takenOkey = sw[okeyIdx]; sw[okeyIdx] = tile;
-    if (m.type === 'seri' ? validateSeriGroup(sw, g.indicator).valid : validatePairGroup(sw, g.indicator).valid) {
-      m.tiles = m.type === 'seri' ? sortSeriMeld(sw, g.indicator) : sw;
-      const newHand = (g.hands?.[seat] || []).filter(t => t.id !== tile.id); newHand.push(takenOkey);
-      await update(ref(db, `rooms/${roomKey}/game`), { melds, [`hands/${seat}`]: newHand });
-      if (m.owner !== seat) await addPenaltyAtomic(m.owner, 101, 'Okey Kaptırdı (+101)');
-      if (seat === mySeat) toast(m.owner !== seat ? `Gerçek Okey'i aldın! ${roomData.players?.[m.owner]?.name || 'Rakip'} +101 ceza yedi!` : "Kendi Okey'ini geri aldın!");
-      return true;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== seat || g.phase !== 'play' || !g.opened?.[seat]) return;
+    const melds = JSON.parse(JSON.stringify(g.melds || [])), m = melds[meldIdx];
+    const hand = [...(g.hands?.[seat] || [])];
+    if (!m || !hand.some(t => t.id === tile.id)) return;
+
+    const okeyIdx = m.tiles.findIndex(t => isRealOkey(t, g.indicator));
+    const indIdx = m.tiles.findIndex(t => isIndicatorTile(t, g.indicator));
+    const isTileJoker = isRealOkey(tile, g.indicator) || (m.type === 'cift' && isIndicatorTile(tile, g.indicator));
+
+    if (!isTileJoker && okeyIdx >= 0) {
+      const sw = [...m.tiles], takenOkey = sw[okeyIdx]; sw[okeyIdx] = tile;
+      if (m.type === 'seri' ? validateSeriGroup(sw, g.indicator).valid : validatePairGroup(sw, g.indicator).valid) {
+        m.tiles = m.type === 'seri' ? sortSeriMeld(sw, g.indicator) : sw;
+        const newHand = hand.filter(t => t.id !== tile.id); newHand.push(takenOkey);
+        g.melds = melds; g.hands[seat] = newHand;
+        ownerSeat = m.owner;
+        if (m.owner !== seat) appendRoundNote(g, m.owner, 101, 'Okey Kaptırdı (+101)');
+        actionType = 'okey';
+        return g;
+      }
     }
-  }
-  if (!isTileJoker && m.type === 'cift' && indIdx >= 0) {
-    const sw = [...m.tiles], takenInd = sw[indIdx]; sw[indIdx] = tile;
-    if (validatePairGroup(sw, g.indicator).valid) {
-      m.tiles = sw; const newHand = (g.hands?.[seat] || []).filter(t => t.id !== tile.id); newHand.push(takenInd);
-      await update(ref(db, `rooms/${roomKey}/game`), { melds, [`hands/${seat}`]: newHand });
-      if (seat === mySeat) toast('Gösterge taşını aldın (ceza yok)!');
-      return true;
+    if (!isTileJoker && m.type === 'cift' && indIdx >= 0) {
+      const sw = [...m.tiles], takenInd = sw[indIdx]; sw[indIdx] = tile;
+      if (validatePairGroup(sw, g.indicator).valid) {
+        m.tiles = sw;
+        const newHand = hand.filter(t => t.id !== tile.id); newHand.push(takenInd);
+        g.melds = melds; g.hands[seat] = newHand;
+        actionType = 'ind';
+        return g;
+      }
     }
-  }
-  const testTiles = [...m.tiles, tile];
-  if (m.type === 'seri' && validateSeriGroup(testTiles, g.indicator).valid) {
-    m.tiles = sortSeriMeld(testTiles, g.indicator);
-    const newHand = (g.hands?.[seat] || []).filter(t => t.id !== tile.id);
-    await update(ref(db, `rooms/${roomKey}/game`), { melds, [`hands/${seat}`]: newHand });
-    if (!newHand.length) {
-      await completeRound(seat, false, g.openedType?.[seat] === 'cift', false);
-      return true;
+    const testTiles = [...m.tiles, tile];
+    if (m.type === 'seri' && validateSeriGroup(testTiles, g.indicator).valid) {
+      m.tiles = sortSeriMeld(testTiles, g.indicator);
+      const newHand = hand.filter(t => t.id !== tile.id);
+      g.melds = melds; g.hands[seat] = newHand;
+      actionType = 'seri';
+      if (!newHand.length) {
+        emptyFinish = true;
+        finishCift = g.openedType?.[seat] === 'cift';
+      }
+      return g;
     }
-    if (seat === mySeat) toast('Taş işlendi!');
-    return true;
+    return;
+  });
+
+  if (!tx.committed || !actionType) return false;
+  if (actionType === 'okey' && seat === mySeat) {
+    toast(ownerSeat !== seat ? `Gerçek Okey'i aldın! ${roomData.players?.[ownerSeat]?.name || 'Rakip'} +101 ceza yedi!` : "Kendi Okey'ini geri aldın!");
+  } else if (actionType === 'ind' && seat === mySeat) {
+    toast('Gösterge taşını aldın (ceza yok)!');
+  } else if (actionType === 'seri') {
+    if (emptyFinish) await completeRound(seat, false, finishCift, false);
+    else if (seat === mySeat) toast('Taş işlendi!');
   }
-  return false;
+  return true;
 }
 
 function isTilePlayableOnTable(tile, melds, ind) {
@@ -2341,37 +2592,55 @@ function isTilePlayableOnTable(tile, melds, ind) {
 
 window.discardSelected = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game;
-  if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play') return toast('Şu an taş atamazsın.');
-  if (!g.opened?.[mySeat] && g.tookFromSide) {
+  const g0 = roomData.game;
+  if (myRole !== 'player' || g0.turn !== mySeat || g0.phase !== 'play') return toast('Şu an taş atamazsın.');
+  if (!g0.opened?.[mySeat] && g0.tookFromSide) {
     return toast('Yandan taş aldın! Önce bu taşla elini aç ya da "↩️ Geri" bırak.');
   }
   if (selectedSlot < 0 || !rack[selectedSlot]) return toast('Atmak için ıstakandan bir taş seç.');
-  const tile = rack[selectedSlot], newHand = (g.hands?.[mySeat] || []).filter(t => t.id !== tile.id);
-  const myDiscards = [...(g.discards?.[mySeat] || []), tile];
-  let islekPen = false;
-  if (R().islek && newHand.length > 0 && isTilePlayableOnTable(tile, g.melds, g.indicator)) {
-    islekPen = true;
-    playSfx('penalty'); toast('İşler taş attığın için +101 ceza!');
-  } else playSfx('clack');
-  selectedSlot = -1;
-  if (!newHand.length) {
-    await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${mySeat}`]: [], [`discards/${mySeat}`]: myDiscards });
-    return completeRound(mySeat, isRealOkey(tile, g.indicator), g.openedType?.[mySeat] === 'cift', false);
-  }
-  await update(ref(db, `rooms/${roomKey}/game`), {
-    [`hands/${mySeat}`]: newHand, [`discards/${mySeat}`]: myDiscards,
-    turn: (mySeat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw',
-    tookFromSide: false, sideTile: null, sideFromSeat: -1
+  const tile = rack[selectedSlot];
+  let islekPen = false, emptyFinish = false, finishCift = false, finishOkey = false;
+
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}/game`), (g) => {
+    if (!g || g.turn !== mySeat || g.phase !== 'play') return;
+    if (!g.opened?.[mySeat] && g.tookFromSide) return;
+    const hand = [...(g.hands?.[mySeat] || [])];
+    if (!hand.some(t => t.id === tile.id)) return;
+    const newHand = hand.filter(t => t.id !== tile.id);
+    if (!g.discards) g.discards = { 0:[], 1:[], 2:[], 3:[] };
+    g.hands[mySeat] = newHand;
+    g.discards[mySeat] = [...(g.discards[mySeat] || []), tile];
+
+    if (R().islek && newHand.length > 0 && isTilePlayableOnTable(tile, g.melds, g.indicator)) {
+      islekPen = true;
+      appendRoundNote(g, mySeat, 101, 'İşler Taş Attı (+101)');
+    }
+    if (!newHand.length) {
+      emptyFinish = true;
+      finishCift = g.openedType?.[mySeat] === 'cift';
+      finishOkey = isRealOkey(tile, g.indicator);
+      return g;
+    }
+    g.turn = (mySeat + 1) % 4;
+    g.turnStartTs = serverTimestamp();
+    g.phase = 'draw';
+    g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+    return g;
   });
-  if (islekPen) await addPenaltyAtomic(mySeat, 101, 'İşler Taş Attı (+101)');
+
+  if (!tx.committed) return;
+  selectedSlot = -1;
+  if (islekPen) { playSfx('penalty'); toast('İşler taş attığın için +101 ceza!'); }
+  else playSfx('clack');
+  if (emptyFinish) return completeRound(mySeat, finishOkey, finishCift, false);
 };
 
 window.finishHand = async () => {
   if (!isPlaying()) return;
   const g = roomData.game; if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play') return toast('Sıra sende değil.');
-  const ev = evaluateRack(), handCount = (g.hands?.[mySeat] || []).length, isElden = !g.opened?.[mySeat];
-  const canMixCift = g.opened?.[mySeat] && g.openedType?.[mySeat] === 'seri' && hasAnyCiftOpener(g);
+  const ev = evaluateRack(), hand = g.hands?.[mySeat] || [], handCount = hand.length;
+  const isOpened = Boolean(g.opened?.[mySeat]), oType = g.openedType?.[mySeat] || '', isElden = !isOpened;
+  const canMixCift = isOpened && oType === 'seri' && hasAnyCiftOpener(g);
 
   const checkSideUsage = (usedIds) => {
     if (isElden && g.tookFromSide && g.sideTile && !usedIds.has(g.sideTile.id)) {
@@ -2381,85 +2650,109 @@ window.finishHand = async () => {
     return true;
   };
 
-  if (canMixCift) {
-    const mixed = [...ev.seriGroups.flat(), ...ev.pairGroups.flat()];
-    if (handCount - mixed.length <= 1 && mixed.length > 0) {
-      const usedIds = new Set(mixed.map(t => t.id)), left = (g.hands?.[mySeat] || []).filter(t => !usedIds.has(t.id));
-      playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), false, false);
+  if (isOpened) {
+    if (oType === 'seri') {
+      // Seri açan biri asla çiftten (×2) bitemez; masada çift açan varsa karışık per+çiftle normal (byPairs=false) bitebilir
+      if (canMixCift) {
+        const mixed = [...ev.seriGroups.flat(), ...ev.pairGroups.flat()];
+        if (handCount - mixed.length <= 1 && mixed.length > 0) {
+          const usedIds = new Set(mixed.map(t => t.id)), left = hand.filter(t => !usedIds.has(t.id));
+          playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), false, false);
+        }
+      }
+      if (handCount - ev.seriGroups.flat().length <= 1 && ev.seriGroups.length) {
+        const usedIds = new Set(ev.seriGroups.flat().map(t => t.id)), left = hand.filter(t => !usedIds.has(t.id));
+        playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), false, false);
+      }
+      return toast(canMixCift ? 'Seri açtığın için kalan tüm taşları per/çift yapıp (1 taş kalacak şekilde) bitmelisin.' : 'Seri açtığın için yalnızca geçerli serilerle bitebilirsin (çiftle bitemezsin).');
+    }
+    if (oType === 'cift') {
+      // Çift açan biri yalnızca çiftlerle bitebilir, seriyle bitemez
+      if (handCount - ev.pairGroups.flat().length <= 1 && ev.pairGroups.length) {
+        const usedIds = new Set(ev.pairGroups.flat().map(t => t.id)), left = hand.filter(t => !usedIds.has(t.id));
+        playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), true, false);
+      }
+      return toast('Çift açtığın için yalnızca geçerli çiftlerle bitebilirsin (seriyle bitemezsin).');
     }
   }
+
+  // Elden bitme (henüz açmamış oyuncu)
   if (handCount - ev.seriGroups.flat().length <= 1 && ev.seriGroups.length) {
     const usedIds = new Set(ev.seriGroups.flat().map(t => t.id));
     if (!checkSideUsage(usedIds)) return;
-    const left = (g.hands?.[mySeat] || []).filter(t => !usedIds.has(t.id));
-    playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), false, isElden);
+    const left = hand.filter(t => !usedIds.has(t.id));
+    playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), false, true);
   }
   if (handCount - ev.pairGroups.flat().length <= 1 && ev.pairGroups.length) {
     const usedIds = new Set(ev.pairGroups.flat().map(t => t.id));
     if (!checkSideUsage(usedIds)) return;
-    const left = (g.hands?.[mySeat] || []).filter(t => !usedIds.has(t.id));
-    playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), true, isElden);
+    const left = hand.filter(t => !usedIds.has(t.id));
+    playSfx('open'); return completeRound(mySeat, left.length === 1 && isRealOkey(left[0], g.indicator), true, true);
   }
   toast('Bitmek için elindeki tüm taşları (son atacağın 1 taş hariç) geçerli per veya çift yapmalısın.');
 };
 
 async function completeRound(winnerSeat, threwOkey, byPairs, isElden) {
-  // Atomik kilit: aynı elin yazboza iki kez yazılmasını %100 engeller
-  const tx = await runTransaction(ref(db, `rooms/${roomKey}/status`), (cur) => cur === 'playing' ? 'round_end' : undefined);
-  if (!tx.committed) return;
+  // Tek atomik transaction: status + yazboz + roundEndAt aynı anda yazılır, arada sekme kapansa bile oda kilitlenmez!
+  await runTransaction(ref(db, `rooms/${roomKey}`), (room) => {
+    if (!room || room.status !== 'playing' || !room.game) return;
+    const g = room.game;
+    const pens = g.roundPenalties || {}, rawNotes = g.roundNotes || {};
+    const cleanNotes = { 0: notesArr(rawNotes[0]), 1: notesArr(rawNotes[1]), 2: notesArr(rawNotes[2]), 3: notesArr(rawNotes[3]) };
 
-  const snap = await get(ref(db, `rooms/${roomKey}`));
-  const fresh = snap.val() || roomData;
-  const g = fresh.game || roomData.game;
-  const pens = g.roundPenalties || {}, rawNotes = g.roundNotes || {};
-  const cleanNotes = { 0: notesArr(rawNotes[0]), 1: notesArr(rawNotes[1]), 2: notesArr(rawNotes[2]), 3: notesArr(rawNotes[3]) };
+    const scores = { 0:0, 1:0, 2:0, 3:0 };
+    const isDoubleFinish = Boolean(byPairs || threwOkey || isElden);
+    const mult = isDoubleFinish ? 2 : 1;
+    const isEsliGame = room.config?.mode === 'esli';
+    const partnerSeat = isEsliGame && winnerSeat >= 0 ? (winnerSeat + 2) % 4 : -1;
 
-  const scores = { 0:0, 1:0, 2:0, 3:0 };
-  const isDoubleFinish = Boolean(byPairs || threwOkey || isElden);
-  const mult = isDoubleFinish ? 2 : 1;
-
-  const isEsliGame = (fresh.config?.mode || roomData?.config?.mode) === 'esli';
-  const partnerSeat = isEsliGame && winnerSeat >= 0 ? (winnerSeat + 2) % 4 : -1;
-  for (let s = 0; s < 4; s++) {
-    let sc = pens[s] || 0;
-    if (s === winnerSeat) {
-      sc += isDoubleFinish ? -202 : -101;
-    } else if (s === partnerSeat && !g.opened?.[s]) {
-      // Eşli oyunda eşin bittiğinde açamayan eş takım cezası (+202) yemez, 0 yazar
-      sc += 0;
-    } else if (!g.opened?.[s]) {
-      sc += 202 * mult;
-    } else {
-      const remSum = (g.hands?.[s] || []).reduce((a, t) => a + (isRealOkey(t, g.indicator) ? 101 : effTile(t, g.indicator).num), 0);
-      sc += remSum * Math.max(mult, g.openedType?.[s] === 'cift' ? 2 : 1);
+    for (let s = 0; s < 4; s++) {
+      let sc = pens[s] || 0;
+      if (s === winnerSeat) {
+        sc += isDoubleFinish ? -202 : -101;
+      } else if (s === partnerSeat && !g.opened?.[s]) {
+        sc += 0;
+      } else if (!g.opened?.[s]) {
+        sc += 202 * mult;
+      } else {
+        const remSum = (g.hands?.[s] || []).reduce((a, t) => a + (isRealOkey(t, g.indicator) ? 101 : effTile(t, g.indicator).num), 0);
+        sc += remSum * Math.max(mult, g.openedType?.[s] === 'cift' ? 2 : 1);
+      }
+      scores[s] = sc;
     }
-    scores[s] = sc;
-  }
-  const yazboz = [...(fresh.yazboz || []), {
-    round: fresh.round, winner: fresh.players?.[winnerSeat]?.name || 'Oyuncu',
-    reason: byPairs ? (threwOkey ? 'Çiftten Okeyle Bitti' : 'Çiftten Bitti') : (isElden ? 'Elden Bitti' : (threwOkey ? 'Okey Atarak Bitti' : 'Normal Bitti')),
-    scores, notes: cleanNotes
-  }];
-  await update(ref(db, `rooms/${roomKey}`), { yazboz, roundEndAt: serverNow() + 4000 });
+
+    const yazboz = [...(room.yazboz || []), {
+      round: room.round, winner: room.players?.[winnerSeat]?.name || 'Oyuncu',
+      reason: byPairs ? (threwOkey ? 'Çiftten Okeyle Bitti' : 'Çiftten Bitti') : (isElden ? 'Elden Bitti' : (threwOkey ? 'Okey Atarak Bitti' : 'Normal Bitti')),
+      scores, notes: cleanNotes
+    }];
+    room.status = 'round_end';
+    room.yazboz = yazboz;
+    room.roundEndAt = serverNow() + 4000;
+    return room;
+  });
 }
 
 async function finishRoundByDeckEmpty() {
-  const tx = await runTransaction(ref(db, `rooms/${roomKey}/status`), (cur) => cur === 'playing' ? 'round_end' : undefined);
-  if (!tx.committed) return;
-
-  const snap = await get(ref(db, `rooms/${roomKey}`));
-  const fresh = snap.val() || roomData;
-  const g = fresh.game || roomData.game;
-  const pens = g.roundPenalties || {}, rawNotes = g.roundNotes || {};
-  const cleanNotes = { 0: notesArr(rawNotes[0]), 1: notesArr(rawNotes[1]), 2: notesArr(rawNotes[2]), 3: notesArr(rawNotes[3]) };
-  const scores = { 0:0, 1:0, 2:0, 3:0 };
-  for (let s = 0; s < 4; s++) {
-    scores[s] = (pens[s] || 0) + (!g.opened?.[s] ? 202 : (g.hands?.[s] || []).reduce((a, t) => a + effTile(t, g.indicator).num, 0));
-  }
-  const yazboz = [...(fresh.yazboz || []), {
-    round: fresh.round, winner: 'Deste Bitti', reason: 'Taş Kalmadı', scores, notes: cleanNotes
-  }];
-  await update(ref(db, `rooms/${roomKey}`), { yazboz, roundEndAt: serverNow() + 4000 });
+  await runTransaction(ref(db, `rooms/${roomKey}`), (room) => {
+    if (!room || room.status !== 'playing' || !room.game) return;
+    const g = room.game;
+    const pens = g.roundPenalties || {}, rawNotes = g.roundNotes || {};
+    const cleanNotes = { 0: notesArr(rawNotes[0]), 1: notesArr(rawNotes[1]), 2: notesArr(rawNotes[2]), 3: notesArr(rawNotes[3]) };
+    const scores = { 0:0, 1:0, 2:0, 3:0 };
+    for (let s = 0; s < 4; s++) {
+      const remSum = (g.hands?.[s] || []).reduce((a, t) => a + (isRealOkey(t, g.indicator) ? 101 : effTile(t, g.indicator).num), 0);
+      const mult = g.openedType?.[s] === 'cift' ? 2 : 1;
+      scores[s] = (pens[s] || 0) + (!g.opened?.[s] ? 202 : remSum * mult);
+    }
+    const yazboz = [...(room.yazboz || []), {
+      round: room.round, winner: 'Deste Bitti', reason: 'Taş Kalmadı', scores, notes: cleanNotes
+    }];
+    room.status = 'round_end';
+    room.yazboz = yazboz;
+    room.roundEndAt = serverNow() + 4000;
+    return room;
+  });
 }
 
 // NOT KAĞIDI CANLI YAZBOZ
@@ -2562,59 +2855,52 @@ window.exportYazbozWA = async () => {
   }
 };
 
-// İSTATİSTİKLER & LİDERLİK TABLOSU (FIREBASE KALICI)
-function statKey(name) {
-  return String(name || '').replace(' (Bot)', '').trim().toLowerCase().replace(/[^a-z0-9çğıöşü]/g, '') || 'oyuncu';
-}
-
+// İSTATİSTİKLER & LİDERLİK TABLOSU (OYUNCU BAZLI KİMLİKLE — İSİM ÇAKIŞMAZ, BAŞKASININ KAYDINA YAZILMAZ)
 async function recordStatsIfNeeded(isGameEnd) {
-  if (!isHost || !roomData) return;
+  if (!roomData || myRole !== 'player' || mySeat < 0 || !myClientId) return;
+  const me = roomData.players?.[mySeat];
+  if (!me || me.isBot) return;
   const yz = roomData.yazboz || [];
   const last = yz[yz.length - 1];
-  if (!last) return;
+  if (!last || last.round !== roomData.round) return;
+
   const rKey = `${roomKey}_${roomData.round}_${yz.length}_${isGameEnd ? 'final' : 'round'}`;
   if (statsRecordedKey === rKey) return;
   statsRecordedKey = rKey;
 
   const isEsli = roomData.config?.mode === 'esli';
-  // Kazanan koltukları belirle (oyun sonunda en düşük puan)
-  const gameWinnerSeats = new Set();
+  let iWonGame = false;
   if (isGameEnd) {
     if (isEsli) {
       let sA = 0, sB = 0;
       yz.forEach(r => { sA += (r.scores?.[0]||0)+(r.scores?.[2]||0); sB += (r.scores?.[1]||0)+(r.scores?.[3]||0); });
-      if (sA <= sB) { gameWinnerSeats.add(0); gameWinnerSeats.add(2); }
-      if (sB <= sA) { gameWinnerSeats.add(1); gameWinnerSeats.add(3); }
+      iWonGame = (mySeat % 2 === 0) ? (sA <= sB) : (sB <= sA);
     } else {
       const sums = [0,1,2,3].map(i => yz.reduce((a, r) => a + (r.scores?.[i]||0), 0));
-      const minPts = Math.min(...sums);
-      sums.forEach((v, i) => { if (v === minPts) gameWinnerSeats.add(i); });
+      iWonGame = sums[mySeat] === Math.min(...sums);
     }
   }
 
-  for (let s = 0; s < 4; s++) {
-    const p = roomData.players?.[s];
-    if (!p || p.isBot) continue;
-    const key = statKey(p.name);
-    const sc = last.scores?.[s] || 0;
-    const notes = notesArr(last.notes?.[s]);
-    const fedDelta = notes.filter(n => /Yedirdi|İşler Taş|Okey Kaptırdı/.test(n)).length;
-    try {
-      await runTransaction(ref(db, `okey101_stats/${key}`), (cur) => {
-        const d = cur || { name: p.name.replace(' (Bot)', ''), games: 0, wins: 0, rounds: 0, totalPts: 0, fedCount: 0 };
-        d.name = p.name.replace(' (Bot)', '');
-        if (!isGameEnd) {
-          d.rounds = (d.rounds || 0) + 1;
-          d.totalPts = (d.totalPts || 0) + sc;
-          d.fedCount = (d.fedCount || 0) + fedDelta;
-        } else {
-          d.games = (d.games || 0) + 1;
-          if (gameWinnerSeats.has(s)) d.wins = (d.wins || 0) + 1;
-        }
-        return d;
-      });
-    } catch {}
-  }
+  const sc = last.scores?.[mySeat] || 0;
+  const notes = notesArr(last.notes?.[mySeat]);
+  const fedDelta = notes.filter(n => /Yedirdi|İşler Taş|Okey Kaptırdı/.test(n)).length;
+  const cleanName = (myName || me.name || 'Oyuncu').replace(' (Bot)', '');
+  try {
+    await runTransaction(ref(db, `okey101_stats/${myClientId}`), (cur) => {
+      const d = cur || { id: myClientId, name: cleanName, games: 0, wins: 0, rounds: 0, totalPts: 0, fedCount: 0 };
+      d.id = myClientId;
+      d.name = cleanName;
+      if (!isGameEnd) {
+        d.rounds = (d.rounds || 0) + 1;
+        d.totalPts = (d.totalPts || 0) + sc;
+        d.fedCount = (d.fedCount || 0) + fedDelta;
+      } else {
+        d.games = (d.games || 0) + 1;
+        if (iWonGame) d.wins = (d.wins || 0) + 1;
+      }
+      return d;
+    });
+  } catch {}
 }
 
 window.openStatsModal = async () => {
@@ -2687,7 +2973,7 @@ window.startRematch = async () => {
   if (!isHost) return toast('Sadece yönetici rövanş başlatabilir.');
   closeModal('finalModal');
   window._endShown = null;
-  await startNewRound(1, []);
+  await startNewRound(1, [], true);
   toast('🔄 Rövanş başladı! İyi şanslar!');
 };
 
@@ -2747,6 +3033,8 @@ window.hideTroll = () => document.getElementById('trollBanner').style.display = 
 
 window.cheatPeek = async () => {
   if (!isPlaying()) return;
+  if (!roomData?.config?.cheat) return toast('Bu odada hile modu kapalı!');
+  if (myRole !== 'player') return;
   const g = roomData.game; if (!g.deck?.length) return toast('Destede taş kalmadı.');
   const top = g.deck[g.deck.length - 1];
   await update(ref(db, `rooms/${roomKey}/game`), { cheatLog: { seat: mySeat, type: 'peek', ts: serverNow() } });
@@ -2754,13 +3042,16 @@ window.cheatPeek = async () => {
 };
 window.cheatBluffOpen = async () => {
   if (!isPlaying()) return;
-  const g = roomData.game; if (g.turn !== mySeat || g.phase !== 'play') return toast('Sıra sende değil.');
+  if (!roomData?.config?.cheat) return toast('Bu odada hile modu kapalı!');
+  const g = roomData.game; if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play') return toast('Sıra sende değil.');
   const groups = getRackGroups().filter(gr => gr.length >= 3); if (!groups.length) return toast("Blöf için ıstakada en az bir 3'lü grup diz.");
   await executeOpenForSeat(mySeat, 'seri', groups, 101, 0, true, Boolean(g.opened?.[mySeat]));
   toast('🃏 Blöf açtın! Kimse itiraz etmezse yırttın.');
 };
 window.makeObjection = async () => {
   if (!isPlaying()) return;
+  if (!roomData?.config?.cheat) return toast('Bu odada hile modu kapalı!');
+  if (myRole !== 'player') return;
   let caughtSeat = -1;
   await runTransaction(ref(db, `rooms/${roomKey}/game/cheatLog`), (cur) => {
     if (cur && cur.seat !== mySeat) { caughtSeat = cur.seat; return null; }
@@ -2775,7 +3066,12 @@ window.makeObjection = async () => {
   }
 };
 
-window.reqSpecAction = async (type, targetSeat) => { await push(ref(db, `rooms/${roomKey}/requests`), { type, fromId: myId, fromName: myName, fromSpecSeat: mySeat, targetSeat, status: 'pending' }); toast('Oyuncuya onay isteği gönderildi...'); };
+window.reqSpecAction = async (type, targetSeat) => {
+  await push(ref(db, `rooms/${roomKey}/requests`), {
+    type, fromId: myId, fromClientId: myClientId, fromName: myName, fromSpecSeat: mySeat, targetSeat, status: 'pending'
+  });
+  toast('Oyuncuya onay isteği gönderildi...');
+};
 function checkRequests() {
   for (const [k, r] of Object.entries(roomData.requests || {})) {
     if (myRole === 'player' && r.targetSeat === mySeat && r.status === 'pending' && !pendingReqKey) {
@@ -2794,8 +3090,12 @@ window.respondReq = async (ok) => {
   closeModal('reqModal'); const k = pendingReqKey, r = pendingReqObj; pendingReqKey = null; pendingReqObj = null;
   if (!ok) return remove(ref(db, `rooms/${roomKey}/requests/${k}`));
   if (r.type === 'swap') {
-    await set(ref(db, `rooms/${roomKey}/players/${mySeat}`), { id: r.fromId, name: r.fromName, isBot: false });
-    await set(ref(db, `rooms/${roomKey}/specs/${r.fromSpecSeat}`), { id: myId, name: myName, isBot: false });
+    await set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
+      id: r.fromId, clientId: r.fromClientId || '', name: r.fromName, isBot: false, joinedAt: serverNow()
+    });
+    await set(ref(db, `rooms/${roomKey}/specs/${r.fromSpecSeat}`), {
+      id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt
+    });
     myRole = 'spec'; mySeat = r.fromSpecSeat; saveSession();
   }
   await update(ref(db, `rooms/${roomKey}/requests/${k}`), { status: 'approved' });
@@ -2803,6 +3103,24 @@ window.respondReq = async (ok) => {
 window.stopWatch = () => { watchingSeat = -1; rack = new Array(RACK_SIZE).fill(null); renderRack(); };
 
 // AKILLI BOT
+function scheduleBotIfNeeded(delayMs = 700) {
+  const g = roomData?.game;
+  if (!isHost || roomData?.status !== 'playing' || !g || !roomData.players?.[g.turn]?.isBot) {
+    botScheduledKey = '';
+    return;
+  }
+  const curBotKey = `${roomData.round}_${g.turn}_${g.phase}_${(g.hands?.[g.turn] || []).length}`;
+  if (botBusy || botScheduledKey === curBotKey) return;
+  botScheduledKey = curBotKey;
+  clearTimeout(window._botTimer);
+  botLastActivityTs = Date.now();
+  const targetSeat = g.turn;
+  window._botTimer = setTimeout(() => {
+    window._botTimer = null;
+    runBotTurn(targetSeat);
+  }, delayMs);
+}
+
 async function runBotTurn(seat) {
   if (botBusy) return;
   const g = roomData?.game;
@@ -2823,14 +3141,27 @@ async function runBotTurn(seat) {
           if ((bSeri.total >= reqPts && !bSeri.leftovers.some(t => t.id === topTile.id)) || (bPair.pairs.length >= reqPairs && !bPair.leftovers.some(t => t.id === topTile.id))) takeSide = true;
         } else if ((g.melds || []).some(m => canProcessTileToMeld(topTile, m, g.indicator))) takeSide = true;
       }
-      if (takeSide) {
-        const taken = prevDiscards.pop(); hand.push(taken);
-        await update(ref(db, `rooms/${roomKey}/game`), { [`discards/${prevSeat}`]: prevDiscards, [`hands/${seat}`]: hand, phase: 'play', tookFromSide: true, sideTile: taken, sideFromSeat: prevSeat });
-      } else {
-        const deck = [...(g.deck || [])]; if (!deck.length) return await finishRoundByDeckEmpty();
-        hand.push(deck.pop());
-        await update(ref(db, `rooms/${roomKey}/game`), { deck, [`hands/${seat}`]: hand, phase: 'play', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
-      }
+      let deckEmpty = false;
+      await runTransaction(ref(db, `rooms/${roomKey}/game`), (cur) => {
+        if (!cur || cur.turn !== seat || cur.phase !== 'draw') return;
+        const curHand = [...(cur.hands?.[seat] || [])];
+        if (!cur.discards) cur.discards = { 0:[], 1:[], 2:[], 3:[] };
+        const curPrev = [...(cur.discards[prevSeat] || [])];
+        if (takeSide && curPrev.length) {
+          const taken = curPrev.pop();
+          cur.discards[prevSeat] = curPrev;
+          cur.hands[seat] = [...curHand, taken];
+          cur.phase = 'play'; cur.tookFromSide = true; cur.sideTile = taken; cur.sideFromSeat = prevSeat;
+        } else {
+          const curDeck = [...(cur.deck || [])];
+          if (!curDeck.length) { deckEmpty = true; return; }
+          cur.hands[seat] = [...curHand, curDeck.pop()];
+          cur.deck = curDeck;
+          cur.phase = 'play'; cur.tookFromSide = false; cur.sideTile = null; cur.sideFromSeat = -1;
+        }
+        return cur;
+      });
+      if (deckEmpty) return await finishRoundByDeckEmpty();
       return;
     }
 
@@ -2872,26 +3203,55 @@ async function runBotTurn(seat) {
       if (g.opened?.[seat]) return nb - na;
       return (na < 7 ? 0 : 1) - (nb < 7 ? 0 : 1) || na - nb;
     });
-    const disc = (lvl() === 'easy' ? hand[Math.floor(Math.random() * hand.length)] : safe[0]), newHand = hand.filter(t => t.id !== disc.id), dList = [...(g.discards?.[seat] || []), disc];
-    await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: newHand, [`discards/${seat}`]: dList, turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw', tookFromSide: false, sideTile: null, sideFromSeat: -1 });
+    const disc = (lvl() === 'easy' ? hand[Math.floor(Math.random() * hand.length)] : safe[0]);
+    await runTransaction(ref(db, `rooms/${roomKey}/game`), (cur) => {
+      if (!cur || cur.turn !== seat || cur.phase !== 'play') return;
+      const curHand = [...(cur.hands?.[seat] || [])];
+      const chosen = curHand.find(t => t.id === disc.id) || curHand[curHand.length - 1];
+      if (!chosen) return;
+      if (!cur.discards) cur.discards = { 0:[], 1:[], 2:[], 3:[] };
+      cur.hands[seat] = curHand.filter(t => t.id !== chosen.id);
+      cur.discards[seat] = [...(cur.discards[seat] || []), chosen];
+      cur.turn = (seat + 1) % 4;
+      cur.turnStartTs = serverTimestamp();
+      cur.phase = 'draw';
+      cur.tookFromSide = false; cur.sideTile = null; cur.sideFromSeat = -1;
+      return cur;
+    });
   } catch (err) {
     console.error('Bot hatası, güvenli atış:', err);
-    const hand = [...(g.hands?.[seat] || [])];
-    if (hand.length) {
-      const disc = hand.pop(), dList = [...(g.discards?.[seat] || []), disc];
-      await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: hand, [`discards/${seat}`]: dList, turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw' });
-    }
-  } finally { botBusy = false; botScheduledKey = ''; }
+    await runTransaction(ref(db, `rooms/${roomKey}/game`), (cur) => {
+      if (!cur || cur.turn !== seat) return;
+      const curHand = [...(cur.hands?.[seat] || [])];
+      if (!curHand.length) return;
+      const chosen = curHand.pop();
+      if (!cur.discards) cur.discards = { 0:[], 1:[], 2:[], 3:[] };
+      cur.hands[seat] = curHand;
+      cur.discards[seat] = [...(cur.discards[seat] || []), chosen];
+      cur.turn = (seat + 1) % 4;
+      cur.turnStartTs = serverTimestamp();
+      cur.phase = 'draw';
+      cur.tookFromSide = false; cur.sideTile = null; cur.sideFromSeat = -1;
+      return cur;
+    }).catch(() => {});
+  } finally {
+    botBusy = false;
+    botScheduledKey = '';
+    setTimeout(() => scheduleBotIfNeeded(650), 120);
+  }
 }
 
 // AFK BOT DEVRALMA, TEPKİ MENÜSÜ & LOBİ
 function onRoomData() {
   for (const k of ['players', 'specs']) for (const v of Object.values(roomData[k] || {})) if (v) v.name = String(v.name || '').replace(/[<>&"'`]/g, '');
+  // Lobide asla otomatik geri oturtma yapma (koltuk değiştirince çift koltuk oluşmasını engeller)
+  if (roomData.status === 'lobby') return;
+
   // Mobil tarayıcı sekmeyi kapattıktan sonra odaya tekrar girildiyse koltuğu otomatik bul ve geri al
-  if ((!myRole || mySeat < 0) && roomData.status !== 'lobby') {
+  if (!myRole || mySeat < 0) {
     for (let i = 0; i < 4; i++) {
       const p = roomData.players?.[i];
-      if (!p) continue;
+      if (!p || p.leftIntentionally) continue;
       const matchId = p.id === myId || p.origId === myId || (myClientId && (p.clientId === myClientId || p.origClientId === myClientId));
       const matchBotName = p.isBot && myName && p.origName && p.origName.toLowerCase() === myName.toLowerCase();
       if (matchId || matchBotName) {
@@ -2903,7 +3263,19 @@ function onRoomData() {
     }
   }
   const me = roomData.players?.[mySeat];
-  const belongsToMe = me && (me.id === myId || me.origId === myId || (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)) || (me.isBot && myName && me.origName && me.origName.toLowerCase() === myName.toLowerCase()));
+  if (myRole === 'player' && mySeat >= 0 && me?.isBot && me.manualBot) {
+    if (!manualBotNotified) {
+      manualBotNotified = true;
+      toast('🤖 Yönetici koltuğunu geçici olarak bota devretti.');
+    }
+    return;
+  }
+  manualBotNotified = false;
+  const belongsToMe = me && !me.leftIntentionally && (
+    me.id === myId || me.origId === myId ||
+    (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)) ||
+    (me.isBot && myName && me.origName && me.origName.toLowerCase() === myName.toLowerCase())
+  );
   if (myRole === 'player' && mySeat >= 0 && (!me || me.isBot || me.id !== myId) && (belongsToMe || !me) && !restoring) {
     restoring = true;
     set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
@@ -2913,10 +3285,21 @@ function onRoomData() {
     }).finally(() => { restoring = false; });
   }
 }
-async function takeover(seat) {
+async function takeover(seat, manual = false) {
   const p = roomData.players?.[seat]; if (!p || p.isBot) return;
-  await set(ref(db, `rooms/${roomKey}/players/${seat}`), { id: 'bot_' + seat, name: p.name + ' (Bot)', isBot: true, origId: p.id, origClientId: p.clientId || '', origName: p.name });
+  await set(ref(db, `rooms/${roomKey}/players/${seat}`), {
+    id: 'bot_' + seat, name: p.name + ' (Bot)', isBot: true, manualBot: Boolean(manual),
+    origId: p.id, origClientId: p.clientId || '', origName: p.name
+  });
   toast(`🤖 ${p.name} yerine bot oturdu.`);
+}
+async function releaseBot(seat) {
+  const p = roomData.players?.[seat]; if (!p || !p.isBot || !p.origId) return;
+  await set(ref(db, `rooms/${roomKey}/players/${seat}`), {
+    id: p.origId, clientId: p.origClientId || '', name: p.origName || p.name.replace(' (Bot)', ''),
+    isBot: false, joinedAt: serverNow()
+  });
+  toast(`👤 ${p.origName || 'Oyuncu'} koltuğuna geri döndü.`);
 }
 
 
@@ -2945,8 +3328,14 @@ window.toggleReactPop = (e) => {
 };
 window.toggleBotPop = (e) => {
   e.stopPropagation();
-  const list = [0, 1, 2, 3].filter(i => roomData?.players?.[i] && !roomData.players[i].isBot).map(i => ['🤖 ' + roomData.players[i].name, () => takeover(i)]);
-  if (!list.length) return toast('Bot devralacak oyuncu yok.');
+  const list = [];
+  for (let i = 0; i < 4; i++) {
+    const p = roomData?.players?.[i];
+    if (!p) continue;
+    if (!p.isBot) list.push(['🤖 ' + p.name, () => takeover(i, true)]);
+    else if (p.manualBot && p.origId) list.push(['👤 İade: ' + (p.origName || p.name.replace(' (Bot)', '')), () => releaseBot(i)]);
+  }
+  if (!list.length) return toast('Bot devralacak/iade edilecek oyuncu yok.');
   openPop('bot', list);
 };
 document.addEventListener('click', (e) => {
@@ -2992,14 +3381,17 @@ function lobbyExtras() {
 const inviteKey = new URLSearchParams(location.search).get('oda');
 if (inviteKey) setTimeout(() => { if (!roomKey) { document.getElementById('joinPass').value = inviteKey; checkPassAndNext('join'); } }, 1200);
 
-// WEBRTC SESLİ SOHBET (iOS SAFARI + ANDROID CHROME UYUMLU)
-const iceQueues = {};
-
+// WEBRTC SESLİ SOHBET (OTOMATİK DİNLEME + TEK TIKLA MİKROFON + TURN + PERFECT NEGOTIATION)
 function unlockRemoteAudios() {
   document.querySelectorAll('#audioContainer audio').forEach(a => {
-    if (a.paused && a.srcObject) a.play().catch(() => {});
+    a.muted = !spkEnabled;
+    if (spkEnabled && a.paused && a.srcObject) a.play().catch(() => {});
   });
 }
+
+// Kullanıcı mikrofona hiç basmasa bile ekrana ilk dokunuşunda gelen ses akışlarının kilidi açılır
+document.addEventListener('pointerdown', unlockRemoteAudios, { passive: true });
+document.addEventListener('keydown', unlockRemoteAudios, { passive: true });
 
 async function flushIceQueue(peerId, pc) {
   const q = iceQueues[peerId];
@@ -3010,35 +3402,66 @@ async function flushIceQueue(peerId, pc) {
   }
 }
 
+async function sendOfferToPeer(peerId, pc, iceRestart = false) {
+  if (!pc || !roomKey || pc.connectionState === 'closed') return;
+  try {
+    makingOffer[peerId] = true;
+    const o = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+    if (pc.signalingState !== 'stable') return;
+    await pc.setLocalDescription(o);
+    await push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), {
+      from: myId, offer: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+    });
+  } catch {} finally {
+    makingOffer[peerId] = false;
+  }
+}
+
+// Dinleme modunda otomatik katılır — MİKROFON İZNİ İSTEMEZ!
 async function initVoiceMesh() {
   if (!roomKey) return false;
   unlockRemoteAudios();
-  if (voiceInitialized && localStream) return true;
+  if (voiceMeshJoined) return true;
+  voiceMeshJoined = true;
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
-    localStream.getAudioTracks().forEach(t => t.enabled = false);
-    voiceInitialized = true;
-
     const myPeerRef = ref(db, `rooms/${roomKey}/voicePeers/${myId}`);
     await set(myPeerRef, { ts: serverTimestamp() });
     try { onDisconnect(myPeerRef).remove(); } catch {}
 
-    onChildAdded(ref(db, `rooms/${roomKey}/voiceSignals/${myId}`), async (snap) => {
+    voiceSignalsUnsub = onChildAdded(ref(db, `rooms/${roomKey}/voiceSignals/${myId}`), async (snap) => {
       const msg = snap.val();
       try { await remove(snap.ref); } catch {}
       if (!msg?.from || msg.from === myId) return;
       const pc = getOrCreatePeer(msg.from, false);
+      const polite = myId < msg.from;
+
       if (msg.offer) {
-        await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
-        await flushIceQueue(msg.from, pc);
-        const ans = await pc.createAnswer();
-        await pc.setLocalDescription(ans);
-        await push(ref(db, `rooms/${roomKey}/voiceSignals/${msg.from}`), { from: myId, answer: ans });
+        try {
+          const offerCollision = Boolean(makingOffer[msg.from]) || pc.signalingState !== 'stable';
+          if (!polite && offerCollision) return;
+          if (offerCollision) {
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+          await flushIceQueue(msg.from, pc);
+          // Mikrofonumuz zaten açıksa cevaba kendi sesimizi de bağla
+          if (localStream) {
+            const track = localStream.getAudioTracks()[0];
+            if (track) await attachLocalTrackToPeer(pc, track);
+          }
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          await push(ref(db, `rooms/${roomKey}/voiceSignals/${msg.from}`), {
+            from: myId, answer: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          });
+        } catch {}
       } else if (msg.answer) {
-        await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
-        await flushIceQueue(msg.from, pc);
+        try {
+          if (pc.signalingState === 'have-local-offer') {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+            await flushIceQueue(msg.from, pc);
+          }
+        } catch {}
       } else if (msg.candidate) {
         if (pc.remoteDescription) {
           try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
@@ -3049,7 +3472,7 @@ async function initVoiceMesh() {
       }
     });
 
-    onChildAdded(ref(db, `rooms/${roomKey}/voicePeers`), (snap) => {
+    voicePeersUnsub = onChildAdded(ref(db, `rooms/${roomKey}/voicePeers`), (snap) => {
       const peerId = snap.key;
       if (!peerId || peerId === myId) return;
       if (!peers[peerId] && myId > peerId) {
@@ -3057,7 +3480,6 @@ async function initVoiceMesh() {
       }
     });
 
-    // Mevcut bağlı eşlerle bağlantıyı tazele
     const peersSnap = await get(ref(db, `rooms/${roomKey}/voicePeers`));
     if (peersSnap.exists()) {
       peersSnap.forEach((child) => {
@@ -3068,8 +3490,54 @@ async function initVoiceMesh() {
       });
     }
     return true;
-  } catch (err) {
-    toast('Mikrofon açılamadı: tarayıcı izinlerini ve ses/sessiz modunu kontrol et.');
+  } catch {
+    voiceMeshJoined = false;
+    return false;
+  }
+}
+
+async function attachLocalTrackToPeer(pc, audioTrack) {
+  const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
+  const audioTr = transceivers.find(t => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
+  if (audioTr) {
+    if (audioTr.sender.track !== audioTrack) {
+      await audioTr.sender.replaceTrack(audioTrack);
+    }
+    if (audioTr.direction !== 'sendrecv') {
+      audioTr.direction = 'sendrecv';
+      return true; // yön değiştiği için yeniden teklif (renegotiate) gerekir
+    }
+    return false;
+  }
+  pc.addTrack(audioTrack, localStream);
+  return true;
+}
+
+async function ensureMicStream() {
+  if (!roomKey) return false;
+  await initVoiceMesh();
+  if (localStream && localStream.getAudioTracks().some(t => t.readyState === 'live')) {
+    return true;
+  }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    const audioTrack = localStream.getAudioTracks()[0];
+    if (!audioTrack) return false;
+    audioTrack.enabled = false;
+
+    // Halihazırda dinleme modunda bağlı olduğumuz tüm eşlere mikrofonumuzu ekle ve yeniden el sıkış
+    for (const [peerId, pc] of Object.entries(peers)) {
+      if (!pc || pc.connectionState === 'closed' || pc.connectionState === 'failed') continue;
+      try {
+        const needRenegotiate = await attachLocalTrackToPeer(pc, audioTrack);
+        if (needRenegotiate) await sendOfferToPeer(peerId, pc, false);
+      } catch {}
+    }
+    return true;
+  } catch {
+    toast('Mikrofon açılamadı: tarayıcı izinlerini kontrol et. (Başkalarını dinlemeye devam edebilirsin.)');
     return false;
   }
 }
@@ -3081,21 +3549,33 @@ function getOrCreatePeer(peerId, init) {
   if (peers[peerId]) {
     try { peers[peerId].close(); } catch {}
   }
-  const pc = new RTCPeerConnection(rtcCfg);
+  const pc = new RTCPeerConnection(getRtcCfg());
   peers[peerId] = pc;
   iceQueues[peerId] = iceQueues[peerId] || [];
 
-  if (localStream) {
+  if (localStream && localStream.getAudioTracks().length) {
     localStream.getTracks().forEach(tr => pc.addTrack(tr, localStream));
+  } else if (pc.addTransceiver) {
+    // Mikrofonsuz dinleme (recvonly) kanalı — izin istemeden diğer oyuncuları duyabilmeyi sağlar
+    pc.addTransceiver('audio', { direction: 'recvonly' });
   }
+
   pc.onicecandidate = (e) => {
     if (e.candidate) {
-      push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, candidate: e.candidate }).catch(() => {});
+      const cObj = e.candidate.toJSON ? e.candidate.toJSON() : { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex };
+      push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, candidate: cObj }).catch(() => {});
+    }
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === 'failed' && myId > peerId) {
+      sendOfferToPeer(peerId, pc, true);
     }
   };
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
       delete peers[peerId];
+      const a = document.getElementById('aud_' + peerId);
+      if (a) a.remove();
     }
   };
   pc.ontrack = (e) => {
@@ -3107,22 +3587,24 @@ function getOrCreatePeer(peerId, init) {
       a.playsInline = true;
       document.getElementById('audioContainer').appendChild(a);
     }
-    a.srcObject = e.streams[0];
-    a.play().catch(() => {});
+    const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+    a.srcObject = stream;
+    a.muted = !spkEnabled;
+    if (spkEnabled) a.play().catch(() => {});
   };
   if (init) {
-    pc.createOffer()
-      .then(async (o) => {
-        await pc.setLocalDescription(o);
-        await push(ref(db, `rooms/${roomKey}/voiceSignals/${peerId}`), { from: myId, offer: o });
-      })
-      .catch(() => {});
+    sendOfferToPeer(peerId, pc, false);
   }
   return pc;
 }
 
+window.toggleSpeaker = () => {
+  spkEnabled = !spkEnabled; savePrefs(); syncPrefButtons();
+  unlockRemoteAudios();
+  toast(spkEnabled ? '🎧 Sesli sohbet dinleme açıldı' : '🔇 Sesli sohbet dinleme kapatıldı');
+};
 window.toggleMic = async () => {
-  if (!(await initVoiceMesh())) return;
+  if (!(await ensureMicStream())) return;
   micEnabled = !micEnabled;
   localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
   document.getElementById('btnMic').textContent = micEnabled ? '🎤 Açık' : '🎤';
@@ -3130,7 +3612,7 @@ window.toggleMic = async () => {
   toast(micEnabled ? '🎤 Mikrofon açıldı' : '🎤 Mikrofon kapatıldı');
 };
 window.pttStart = async () => {
-  if (!(await initVoiceMesh())) return;
+  if (!(await ensureMicStream())) return;
   localStream.getAudioTracks().forEach(t => t.enabled = true);
   document.getElementById('btnPTT').style.background = '#15803d';
   unlockRemoteAudios();
