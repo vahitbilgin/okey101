@@ -421,6 +421,7 @@
   }
   .rack-slot {
     width: 100%; min-width: 0;
+    touch-action: none;
     height: clamp(41px, 12vh, 64px);
     display: flex; align-items: center; justify-content: center;
     outline: 1px solid rgba(255,255,255,.06); outline-offset: -1px;
@@ -811,9 +812,9 @@
         <div class="discard-slot" id="discRightSlot"></div>
       </div>
       <div class="player-badge vert-badge" id="seatRight"></div>
-      <div class="discard-box">
+      <div class="discard-box" id="discMineBox">
         <span class="discard-lbl">Attığın</span>
-        <div class="discard-slot" id="discMineSlot" ondragover="event.preventDefault();this.style.outline='2px solid #ef4444'" ondragleave="this.style.outline=''" ondrop="event.preventDefault();this.style.outline='';if(typeof window.onDropDiscardMine==='function')window.onDropDiscardMine()"></div>
+        <div class="discard-slot" id="discMineSlot"></div>
       </div>
     </div>
   </div>
@@ -1012,10 +1013,10 @@ function esc(str) {
 
 let roomKey = '', myName = '', isHost = false, isAdminUnlocked = false, myRole = null, mySeat = -1;
 let roomData = null, rack = new Array(RACK_SIZE).fill(null);
-let selectedSlot = -1, dragFromSlot = -1, flipOkey = false, lastTrollTs = 0, watchingSeat = -1;
+let selectedSlot = -1, flipOkey = false, lastTrollTs = 0, watchingSeat = -1;
 let pendingReqKey = null, pendingReqObj = null, countdownTimer = null, turnTimerInterval = null, lastTimeoutHandledTs = 0;
-let presenceSetupKey = '', heartbeatInterval = null, hostClaimBusy = false, statsRecordedKey = '';
-let touchDrag = null, pendingRackRender = false, botBusy = false, botLastActivityTs = 0;
+let presenceSetupKey = '', heartbeatInterval = null, hostClaimBusy = false, statsRecordedKey = '', roomUnsub = null, subscribedRoomKey = '';
+let dragState = null, lastDragEndTs = 0, pendingRackRender = false, botBusy = false, botLastActivityTs = 0, botScheduledKey = '';
 let audioCtx = null, lastTurnWasMine = false;
 let localStream = null, micEnabled = false, voiceInitialized = false;
 let lastReactTs = 0, restoring = false, activePopMode = null;
@@ -1189,7 +1190,7 @@ function setupPresence() {
   const pRef = ref(db, `rooms/${roomKey}/presence/${myId}`);
   const writeOnline = () => set(pRef, {
     online: true, lastSeen: serverTimestamp(), name: myName || '',
-    role: myRole || '', seat: mySeat, joinedAt: myJoinedAt
+    role: myRole || '', seat: mySeat, joinedAt: myJoinedAt, clientId: myClientId
   }).catch(() => {});
   writeOnline();
   try { onDisconnect(pRef).update({ online: false, offlineSince: serverTimestamp() }); } catch {}
@@ -1269,7 +1270,10 @@ async function checkHostFailover() {
 function subscribeRoom() {
   setupPresence();
   ensureLoops();
-  onValue(ref(db, `rooms/${roomKey}`), (snap) => {
+  if (subscribedRoomKey === roomKey && roomUnsub) return;
+  if (roomUnsub) { try { roomUnsub(); } catch {} roomUnsub = null; }
+  subscribedRoomKey = roomKey;
+  roomUnsub = onValue(ref(db, `rooms/${roomKey}`), (snap) => {
     if (!snap.exists()) return;
     roomData = snap.val();
     if (roomData.config.hostId === myId) isHost = true;
@@ -1345,7 +1349,7 @@ async function startNewRound(roundNum, prevYazboz) {
   const startSeat = (roundNum - 1) % 4;
   for (let s = 0; s < 4; s++) hands[s] = deck.splice(0, s === startSeat ? 22 : 21);
   await update(ref(db, `rooms/${roomKey}`), {
-    status: 'playing', round: roundNum, yazboz: prevYazboz || [],
+    status: 'playing', round: roundNum, roundEndAt: null, yazboz: prevYazboz || [],
     game: {
       deck, indicator, hands, discards: { 0:[], 1:[], 2:[], 3:[] }, melds: [],
       opened: { 0:false, 1:false, 2:false, 3:false }, openedType: { 0:'', 1:'', 2:'', 3:'' },
@@ -1544,7 +1548,7 @@ function renderGame() {
   document.getElementById('tagMode').textContent = isEsli ? 'Eşli' : 'Tekli';
 
   const turnEl = document.getElementById('turnInfo');
-  turnEl.textContent = isMyTurn ? `⭐ SIRA SENDE (${g.phase === 'draw' ? 'Çek' : 'Oyna/At'})` : `Sıra: ${(roomData.players[g.turn]?.name || '-').replace(' (Bot)', '')}`;
+  turnEl.textContent = isMyTurn ? `⭐ SIRA SENDE (${g.phase === 'draw' ? 'Çek' : 'Oyna/At'})` : `Sıra: ${(roomData.players?.[g.turn]?.name || '-').replace(' (Bot)', '')}`;
   turnEl.className = 'badge' + (isMyTurn ? ' my-turn-pill' : '');
 
   document.getElementById('rackWrapper').classList.toggle('my-turn-rack', isMyTurn);
@@ -1605,10 +1609,10 @@ function renderGame() {
 
   const lblLeft = document.getElementById('lblDiscLeft');
   const hasSideTile = Boolean(g.discards?.[seatL]?.length);
-  lblLeft.textContent = (canTakeSide && hasSideTile) ? '⬇ AL' : (roomData.players[seatL]?.name || 'Sol').replace(' (Bot)', '');
+  lblLeft.textContent = (canTakeSide && hasSideTile) ? '⬇ AL' : (roomData.players?.[seatL]?.name || 'Sol').replace(' (Bot)', '');
   lblLeft.classList.toggle('take-alert', canTakeSide && hasSideTile);
-  document.getElementById('lblDiscRight').textContent = (roomData.players[seatR]?.name || 'Sağ').replace(' (Bot)', '');
-  document.getElementById('lblDiscTop').textContent = (roomData.players[seatT]?.name || 'Üst').replace(' (Bot)', '');
+  document.getElementById('lblDiscRight').textContent = (roomData.players?.[seatR]?.name || 'Sağ').replace(' (Bot)', '');
+  document.getElementById('lblDiscTop').textContent = (roomData.players?.[seatT]?.name || 'Üst').replace(' (Bot)', '');
 
   // ÜST OYUNCU
   const pTop = roomData.players?.[seatT], elTop = document.getElementById('seatTop');
@@ -1643,9 +1647,19 @@ function renderGame() {
   renderMeldsGrid(g.melds || [], g.indicator);
   renderRack();
 
-  if (isHost && roomData.status === 'playing' && roomData.players[g.turn]?.isBot) {
-    clearTimeout(window._botTimer); botLastActivityTs = Date.now();
-    window._botTimer = setTimeout(() => runBotTurn(g.turn), 800);
+  if (isHost && roomData.status === 'playing' && roomData.players?.[g.turn]?.isBot) {
+    const curBotKey = `${roomData.round}_${g.turn}_${g.phase}_${(g.hands?.[g.turn] || []).length}`;
+    if (botScheduledKey !== curBotKey && !botBusy) {
+      botScheduledKey = curBotKey;
+      clearTimeout(window._botTimer);
+      botLastActivityTs = Date.now();
+      window._botTimer = setTimeout(() => {
+        window._botTimer = null;
+        runBotTurn(g.turn);
+      }, 750);
+    }
+  } else {
+    botScheduledKey = '';
   }
 }
 
@@ -1719,12 +1733,13 @@ function getRackGroupMeta(ind) {
 }
 
 function renderRack() {
-  // Parmağınla taş sürüklerken Firebase güncellemesi ıstakayı sıfırlayıp hayalet taşı havada bırakmasın!
-  if (touchDrag && touchDrag.moved) {
+  // Parmak/fare ıstakadayken Firebase güncellemesi DOM'u asla silip hayalet bırakmasın!
+  if (dragState) {
     pendingRackRender = true;
     return;
   }
   pendingRackRender = false;
+  if (document.querySelector('.touch-ghost')) cleanupTouchDrag();
 
   const g = roomData?.game, ind = g?.indicator, melds = g?.melds || [];
   const { slotClass, endBadge } = getRackGroupMeta(ind);
@@ -1735,20 +1750,11 @@ function renderRack() {
       slot.className = 'rack-slot' + (slotClass[idx] ? ' ' + slotClass[idx] : '');
       slot.dataset.slotIdx = idx;
       slot.onclick = () => onSlotClick(idx);
-      if (!IS_TOUCH) {
-        slot.ondragover = (e) => { e.preventDefault(); slot.classList.add('drag-over'); };
-        slot.ondragleave = () => slot.classList.remove('drag-over');
-        slot.ondrop = (e) => { e.preventDefault(); slot.classList.remove('drag-over'); if (myRole === 'player' && dragFromSlot >= 0 && dragFromSlot !== idx) swapRackSlots(dragFromSlot, idx); dragFromSlot = -1; };
-      }
       const t = rack[idx];
       if (t) {
         const tEl = createTileEl(t, ind, false, isTileIslek(t, melds, ind));
         if (selectedSlot === idx) tEl.classList.add('selected');
         if (myRole === 'player') {
-          if (!IS_TOUCH) {
-            tEl.draggable = true;
-            tEl.ondragstart = () => { dragFromSlot = idx; selectedSlot = idx; updateMeldHighlights(); };
-          }
           tEl.ondblclick = (e) => { e.stopPropagation(); selectedSlot = idx; discardSelected(); };
         }
         slot.appendChild(tEl);
@@ -1768,107 +1774,141 @@ function renderRack() {
 function swapRackSlots(a, b) { const tmp = rack[b]; rack[b] = rack[a]; rack[a] = tmp; selectedSlot = -1; playSfx('clack'); renderRack(); }
 
 // =========================================================
-// TAKILMA YAPMAYAN MOBİL SÜRÜKLEME (EVENT DELEGATION + FULL CLEANUP)
+// TAKILMASIZ BİRLEŞİK SÜRÜKLE-BIRAK (POINTER EVENTS + SETPOINTERCAPTURE)
+// Hem mobil dokunmatik hem masaüstü fare tek motor, hayalet kalması imkansız
 // =========================================================
-function cleanupTouchDrag() {
-  document.querySelectorAll('.touch-ghost').forEach(el => el.remove());
+const rackBoardEl = document.getElementById('rackBoard');
+
+function clearDragHighlights() {
   document.querySelectorAll('.rack-slot.drag-over').forEach(el => el.classList.remove('drag-over'));
-  if (touchDrag?.tileEl) touchDrag.tileEl.style.opacity = '';
-  document.querySelectorAll('#rackBoard .tile').forEach(el => { if (el.style.opacity) el.style.opacity = ''; });
-  touchDrag = null;
+  document.querySelectorAll('.meld-group.processable-hover').forEach(el => {
+    el.classList.remove('processable-hover');
+    el.style.outline = '';
+  });
+  const ds = document.getElementById('discMineSlot');
+  if (ds) { ds.style.outline = ''; ds.style.background = ''; }
 }
 
-const rackBoardEl = document.getElementById('rackBoard');
-rackBoardEl.addEventListener('touchstart', (e) => {
+function cleanupTouchDrag() {
+  if (dragState?.pointerId !== undefined) {
+    try {
+      if (rackBoardEl.hasPointerCapture?.(dragState.pointerId)) {
+        rackBoardEl.releasePointerCapture(dragState.pointerId);
+      }
+    } catch {}
+  }
+  document.querySelectorAll('.touch-ghost').forEach(el => el.remove());
+  clearDragHighlights();
+  document.querySelectorAll('#rackBoard .tile').forEach(el => { if (el.style.opacity) el.style.opacity = ''; });
+  dragState = null;
+}
+
+rackBoardEl.addEventListener('pointerdown', (e) => {
   if (myRole !== 'player') return;
-  if (e.touches.length !== 1) { cleanupTouchDrag(); return; }
-  // Eski kalan hayalet varsa anında temizle
-  cleanupTouchDrag();
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  // Zaten aktif başka bir parmak/sürükleme varsa sıfırla
+  if (dragState) {
+    cleanupTouchDrag();
+    if (pendingRackRender) renderRack();
+    return;
+  }
   const slotEl = e.target.closest?.('.rack-slot');
   if (!slotEl || slotEl.dataset.slotIdx === undefined) return;
-  const idx = parseInt(slotEl.dataset.slotIdx);
-  if (!rack[idx]) return;
+  const idx = parseInt(slotEl.dataset.slotIdx, 10);
+  if (Number.isNaN(idx) || !rack[idx]) return;
   const tileEl = slotEl.querySelector('.tile');
   if (!tileEl) return;
-  const t = e.touches[0];
-  touchDrag = {
-    touchId: t.identifier, fromIdx: idx,
-    startX: t.clientX, startY: t.clientY,
-    moved: false, ghost: null, tileEl, lastSlotEl: null
+
+  try { rackBoardEl.setPointerCapture(e.pointerId); } catch {}
+  dragState = {
+    pointerId: e.pointerId,
+    fromIdx: idx,
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
+    ghost: null,
+    tileEl
   };
-}, { passive: true });
+});
 
-window.addEventListener('touchmove', (e) => {
-  if (!touchDrag) return;
-  if (e.touches.length !== 1) { cleanupTouchDrag(); if (pendingRackRender) renderRack(); return; }
-  const t = Array.from(e.touches).find(x => x.identifier === touchDrag.touchId) || e.touches[0];
-  if (!touchDrag.moved && Math.hypot(t.clientX - touchDrag.startX, t.clientY - touchDrag.startY) > 10) {
-    touchDrag.moved = true;
-    document.querySelectorAll('.touch-ghost').forEach(el => el.remove());
-    const g = touchDrag.tileEl.cloneNode(true);
-    g.classList.remove('selected');
-    g.classList.add('touch-ghost');
-    g.style.left = t.clientX + 'px';
-    g.style.top = t.clientY + 'px';
-    document.body.appendChild(g);
-    touchDrag.ghost = g;
-    touchDrag.tileEl.style.opacity = '0.25';
-  }
-  if (touchDrag.moved) {
-    e.preventDefault();
-    if (touchDrag.ghost) {
-      touchDrag.ghost.style.left = t.clientX + 'px';
-      touchDrag.ghost.style.top = t.clientY + 'px';
+rackBoardEl.addEventListener('pointermove', (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return;
+  try {
+    const dx = e.clientX - dragState.startX;
+    const dy = e.clientY - dragState.startY;
+    if (!dragState.moved && Math.hypot(dx, dy) > 9) {
+      dragState.moved = true;
+      document.querySelectorAll('.touch-ghost').forEach(el => el.remove());
+      const g = dragState.tileEl.cloneNode(true);
+      g.classList.remove('selected');
+      g.classList.add('touch-ghost');
+      g.style.left = e.clientX + 'px';
+      g.style.top = e.clientY + 'px';
+      document.body.appendChild(g);
+      dragState.ghost = g;
+      dragState.tileEl.style.opacity = '0.25';
     }
-    if (touchDrag.lastSlotEl) touchDrag.lastSlotEl.classList.remove('drag-over');
-    if (touchDrag.lastDiscardEl) { touchDrag.lastDiscardEl.style.outline = ''; touchDrag.lastDiscardEl.style.background = ''; touchDrag.lastDiscardEl = null; }
-    const hitEl = document.elementFromPoint(t.clientX, t.clientY);
-    const slotEl = hitEl?.closest?.('.rack-slot');
-    const discBox = hitEl?.closest?.('#discMineSlot, .discard-box:has(#discMineSlot)');
-    if (discBox) {
-      const ds = document.getElementById('discMineSlot');
-      if (ds) { ds.style.outline = '2px solid #ef4444'; ds.style.background = 'rgba(239,68,68,.28)'; touchDrag.lastDiscardEl = ds; }
-    } else if (slotEl) {
-      slotEl.classList.add('drag-over'); touchDrag.lastSlotEl = slotEl;
+    if (dragState.moved) {
+      if (dragState.ghost) {
+        dragState.ghost.style.left = e.clientX + 'px';
+        dragState.ghost.style.top = e.clientY + 'px';
+      }
+      clearDragHighlights();
+      const hitEl = document.elementFromPoint(e.clientX, e.clientY);
+      const discBox = hitEl?.closest?.('#discMineSlot, #discMineBox');
+      const meldEl = hitEl?.closest?.('.meld-group');
+      const slotEl = hitEl?.closest?.('.rack-slot');
+      if (discBox) {
+        const ds = document.getElementById('discMineSlot');
+        if (ds) { ds.style.outline = '2px solid #ef4444'; ds.style.background = 'rgba(239,68,68,.28)'; }
+      } else if (meldEl) {
+        meldEl.classList.add('processable-hover');
+        meldEl.style.outline = '2px solid #facc15';
+      } else if (slotEl) {
+        slotEl.classList.add('drag-over');
+      }
     }
+  } catch {
+    cleanupTouchDrag();
+    if (pendingRackRender) renderRack();
   }
-}, { passive: false });
+});
 
-function finishTouchDrag(e, isCancel = false) {
-  if (!touchDrag) {
+function finishPointerDrag(e, isCancel = false) {
+  if (!dragState) {
     if (document.querySelector('.touch-ghost')) cleanupTouchDrag();
     return;
   }
-  const td = touchDrag;
+  if (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+
+  const ds = dragState;
   let handled = false;
   try {
-    if (!isCancel && td.moved && e?.changedTouches?.length) {
-      const t = Array.from(e.changedTouches).find(x => x.identifier === td.touchId) || e.changedTouches[0];
-      const hitEl = document.elementFromPoint(t.clientX, t.clientY);
-      const discBox = hitEl?.closest?.('#discMineSlot, .discard-box:has(#discMineSlot)');
+    if (!isCancel && ds.moved && e) {
+      lastDragEndTs = Date.now();
+      const hitEl = document.elementFromPoint(e.clientX, e.clientY);
+      const discBox = hitEl?.closest?.('#discMineSlot, #discMineBox');
       const meldEl = hitEl?.closest?.('.meld-group');
-      if (discBox && rack[td.fromIdx]) {
-        selectedSlot = td.fromIdx;
+      const slotEl = hitEl?.closest?.('.rack-slot');
+      if (discBox && rack[ds.fromIdx]) {
+        selectedSlot = ds.fromIdx;
         cleanupTouchDrag();
         renderRack();
         window.discardSelected();
         handled = true;
-      } else if (meldEl?.dataset.meldIdx !== undefined && rack[td.fromIdx]) {
-        const mIdx = parseInt(meldEl.dataset.meldIdx);
-        selectedSlot = td.fromIdx;
+      } else if (meldEl?.dataset.meldIdx !== undefined && rack[ds.fromIdx]) {
+        const mIdx = parseInt(meldEl.dataset.meldIdx, 10);
+        selectedSlot = ds.fromIdx;
         cleanupTouchDrag();
         renderRack();
         window.processTileToMeld(mIdx);
         handled = true;
-      } else {
-        const slotEl = hitEl?.closest?.('.rack-slot');
-        if (slotEl?.dataset.slotIdx !== undefined) {
-          const to = parseInt(slotEl.dataset.slotIdx);
-          if (to !== td.fromIdx && rack[td.fromIdx]) {
-            cleanupTouchDrag();
-            swapRackSlots(td.fromIdx, to);
-            handled = true;
-          }
+      } else if (slotEl?.dataset.slotIdx !== undefined) {
+        const to = parseInt(slotEl.dataset.slotIdx, 10);
+        if (!Number.isNaN(to) && to !== ds.fromIdx && rack[ds.fromIdx]) {
+          cleanupTouchDrag();
+          swapRackSlots(ds.fromIdx, to);
+          handled = true;
         }
       }
     }
@@ -1880,13 +1920,16 @@ function finishTouchDrag(e, isCancel = false) {
   }
 }
 
-window.addEventListener('touchend', (e) => finishTouchDrag(e, false), { passive: true });
-window.addEventListener('touchcancel', (e) => finishTouchDrag(e, true), { passive: true });
+rackBoardEl.addEventListener('pointerup', (e) => finishPointerDrag(e, false));
+rackBoardEl.addEventListener('pointercancel', (e) => finishPointerDrag(e, true));
+rackBoardEl.addEventListener('lostpointercapture', (e) => finishPointerDrag(e, true));
+rackBoardEl.addEventListener('contextmenu', (e) => { if (dragState) { e.preventDefault(); cleanupTouchDrag(); if (pendingRackRender) renderRack(); } });
 window.addEventListener('blur', () => { cleanupTouchDrag(); if (pendingRackRender) renderRack(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { cleanupTouchDrag(); } else if (pendingRackRender) renderRack(); });
 
 function onSlotClick(idx) {
   if (myRole !== 'player') return;
+  if (Date.now() - lastDragEndTs < 260) return;
   if (selectedSlot === -1) { if (rack[idx]) { selectedSlot = idx; renderRack(); } }
   else if (selectedSlot === idx) { selectedSlot = -1; renderRack(); }
   else swapRackSlots(selectedSlot, idx);
@@ -2296,7 +2339,6 @@ function isTilePlayableOnTable(tile, melds, ind) {
   return Boolean(melds && melds.some(m => m.type === 'seri' && validateSeriGroup([...m.tiles, tile], ind).valid));
 }
 
-window.onDropDiscardMine = () => { if (dragFromSlot >= 0 && rack[dragFromSlot]) { selectedSlot = dragFromSlot; dragFromSlot = -1; renderRack(); window.discardSelected(); } };
 window.discardSelected = async () => {
   if (!isPlaying()) return;
   const g = roomData.game;
@@ -2654,15 +2696,18 @@ window.closeYazboz = () => document.getElementById('yazbozModal').classList.remo
 window.closeModal = (id) => document.getElementById(id).classList.remove('active');
 
 function showRoundEndYazboz() {
-  const _k = roomData.round + '|' + (roomData.yazboz || []).length;
+  const yz = roomData.yazboz || [];
+  const last = yz[yz.length - 1];
+  // Yazboz ve roundEndAt henüz yazılmadıysa (status önce değiştiyse) yazılmasını bekle
+  if (!last || last.round !== roomData.round || !roomData.roundEndAt) return;
+  const _k = roomData.round + '|' + yz.length;
   if (countdownTimer || window._endShown === _k) return;
   window._endShown = _k;
   recordStatsIfNeeded(false);
-  const last = (roomData.yazboz || []).slice(-1)[0];
-  document.getElementById('roundEndText').textContent = last ? `🏆 ${last.winner} — ${last.reason}` : 'El Bitti!';
+  document.getElementById('roundEndText').textContent = `🏆 ${last.winner} — ${last.reason}`;
   openYazboz(true);
   const totalDur = 4000;
-  const targetTs = roomData.roundEndAt || (serverNow() + totalDur);
+  const targetTs = roomData.roundEndAt;
   let startingNext = false;
   countdownTimer = setInterval(async () => {
     const leftMs = Math.max(0, targetTs - serverNow());
@@ -2687,7 +2732,7 @@ function showRoundEndYazboz() {
 window.openTrollModal = () => { document.getElementById('trollTarget').innerHTML = [0,1,2,3].map(i => `<option value="${i}">${esc(roomData.players?.[i]?.name || 'Koltuk '+(i+1))}</option>`).join(''); document.getElementById('trollModal').classList.add('active'); };
 window.sendTrollMsg = async () => {
   const msg = document.getElementById('trollMsgInput').value.trim(); if (!msg) return;
-  await set(ref(db, `rooms/${roomKey}/troll/${document.getElementById('trollTarget').value}`), { msg, ts: Date.now() });
+  await set(ref(db, `rooms/${roomKey}/troll/${document.getElementById('trollTarget').value}`), { msg, ts: serverTimestamp() });
   document.getElementById('trollMsgInput').value = ''; closeModal('trollModal'); toast('Trol mesajı ıstakaya gönderildi 😈');
 };
 function checkTroll() {
@@ -2773,7 +2818,7 @@ async function runBotTurn(seat) {
       let takeSide = false;
       if (prevDiscards.length && lvl() !== 'easy') {
         const topTile = prevDiscards[prevDiscards.length - 1];
-        if (!g.opened[seat]) {
+        if (!g.opened?.[seat]) {
           const withTop = [...hand, topTile], bSeri = findBestSeriGroups(withTop, g.indicator), bPair = findBestPairs(withTop, g.indicator);
           if ((bSeri.total >= reqPts && !bSeri.leftovers.some(t => t.id === topTile.id)) || (bPair.pairs.length >= reqPairs && !bPair.leftovers.some(t => t.id === topTile.id))) takeSide = true;
         } else if ((g.melds || []).some(m => canProcessTileToMeld(topTile, m, g.indicator))) takeSide = true;
@@ -2789,7 +2834,7 @@ async function runBotTurn(seat) {
       return;
     }
 
-    if (!g.opened[seat]) {
+    if (!g.opened?.[seat]) {
       const bSeri = findBestSeriGroups(hand, g.indicator);
       if (bSeri.total >= reqPts && bSeri.melds.length) return await executeOpenForSeat(seat, 'seri', bSeri.melds, bSeri.total, calcSeriReward(bSeri.total), false, false);
       const bPair = findBestPairs(hand, g.indicator);
@@ -2801,14 +2846,14 @@ async function runBotTurn(seat) {
           if (canProcessTileToMeld(t, melds[mIdx], g.indicator) && await executeProcessForSeat(seat, t, mIdx)) return;
         }
       }
-      if (g.openedType[seat] === 'seri') {
+      if (g.openedType?.[seat] === 'seri') {
         const bSeri = findBestSeriGroups(hand, g.indicator);
         if (bSeri.melds.length) return await executeOpenForSeat(seat, 'seri', bSeri.melds, bSeri.total, 0, false, true);
         if (hasAnyCiftOpener(g)) {
           const bPair = findBestPairs(hand, g.indicator);
           if (bPair.pairs.length) return await executeOpenForSeat(seat, 'cift', bPair.pairs, bPair.pairs.length, 0, false, true);
         }
-      } else if (g.openedType[seat] === 'cift') {
+      } else if (g.openedType?.[seat] === 'cift') {
         const bPair = findBestPairs(hand, g.indicator);
         if (bPair.pairs.length) return await executeOpenForSeat(seat, 'cift', bPair.pairs, bPair.pairs.length, 0, false, true);
       }
@@ -2824,7 +2869,7 @@ async function runBotTurn(seat) {
     if (!safe.length) safe = cand;
     safe.sort((a, b) => {
       const na = effTile(a, g.indicator).num, nb = effTile(b, g.indicator).num;
-      if (g.opened[seat]) return nb - na;
+      if (g.opened?.[seat]) return nb - na;
       return (na < 7 ? 0 : 1) - (nb < 7 ? 0 : 1) || na - nb;
     });
     const disc = (lvl() === 'easy' ? hand[Math.floor(Math.random() * hand.length)] : safe[0]), newHand = hand.filter(t => t.id !== disc.id), dList = [...(g.discards?.[seat] || []), disc];
@@ -2836,23 +2881,31 @@ async function runBotTurn(seat) {
       const disc = hand.pop(), dList = [...(g.discards?.[seat] || []), disc];
       await update(ref(db, `rooms/${roomKey}/game`), { [`hands/${seat}`]: hand, [`discards/${seat}`]: dList, turn: (seat + 1) % 4, turnStartTs: serverTimestamp(), phase: 'draw' });
     }
-  } finally { botBusy = false; }
+  } finally { botBusy = false; botScheduledKey = ''; }
 }
 
 // AFK BOT DEVRALMA, TEPKİ MENÜSÜ & LOBİ
 function onRoomData() {
   for (const k of ['players', 'specs']) for (const v of Object.values(roomData[k] || {})) if (v) v.name = String(v.name || '').replace(/[<>&"'`]/g, '');
-  if (roomKey && myName) {
-    set(ref(db, `rooms/${roomKey}/presence/${myId}`), {
-      online: true, lastSeen: serverTimestamp(), name: myName,
-      role: myRole || '', seat: mySeat, joinedAt: myJoinedAt, clientId: myClientId
-    }).catch(() => {});
+  // Mobil tarayıcı sekmeyi kapattıktan sonra odaya tekrar girildiyse koltuğu otomatik bul ve geri al
+  if ((!myRole || mySeat < 0) && roomData.status !== 'lobby') {
+    for (let i = 0; i < 4; i++) {
+      const p = roomData.players?.[i];
+      if (!p) continue;
+      const matchId = p.id === myId || p.origId === myId || (myClientId && (p.clientId === myClientId || p.origClientId === myClientId));
+      const matchBotName = p.isBot && myName && p.origName && p.origName.toLowerCase() === myName.toLowerCase();
+      if (matchId || matchBotName) {
+        myRole = 'player'; mySeat = i;
+        if (!myName) myName = (p.origName || p.name || '').replace(' (Bot)', '');
+        saveSession();
+        break;
+      }
+    }
   }
   const me = roomData.players?.[mySeat];
-  const belongsToMe = me && (me.id === myId || me.origId === myId || (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)));
-  if (myRole === 'player' && mySeat >= 0 && (!me || me.isBot || me.id !== myId) && (belongsToMe || !me || me.isBot) && !restoring) {
+  const belongsToMe = me && (me.id === myId || me.origId === myId || (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)) || (me.isBot && myName && me.origName && me.origName.toLowerCase() === myName.toLowerCase()));
+  if (myRole === 'player' && mySeat >= 0 && (!me || me.isBot || me.id !== myId) && (belongsToMe || !me) && !restoring) {
     restoring = true;
-    if (myRole === 'spec' && mySeat >= 0) remove(ref(db, `rooms/${roomKey}/specs/${mySeat}`)).catch(() => {});
     set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
       id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt
     }).then(() => {
@@ -2867,7 +2920,7 @@ async function takeover(seat) {
 }
 
 
-async function sendReact(t) { await set(ref(db, `rooms/${roomKey}/react`), { name: myName, text: t, ts: Date.now() }); }
+async function sendReact(t) { await set(ref(db, `rooms/${roomKey}/react`), { name: myName, text: t, ts: serverTimestamp() }); }
 function closePop() { document.getElementById('xPop').style.display = 'none'; activePopMode = null; }
 function openPop(mode, items) {
   const pop = document.getElementById('xPop');
@@ -2907,7 +2960,7 @@ function checkReact() {
   const r = roomData.react;
   if (r && r.ts > lastReactTs) {
     lastReactTs = r.ts;
-    if (Date.now() - r.ts < 8000) {
+    if (serverNow() - r.ts < 8000) {
       const m = document.getElementById('xMsg'); m.textContent = `${r.name}: ${r.text}`; m.style.display = 'block';
       clearTimeout(window._xm); window._xm = setTimeout(() => m.style.display = 'none', 3200);
     }
