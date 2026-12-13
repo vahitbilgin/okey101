@@ -736,6 +736,7 @@
     <div style="font-size:12.5px;color:#7dd3fc;font-weight:700;margin-top:8px">Yancı Koltukları (4 Kişi)</div>
     <div class="seat-grid" id="specSeatsGrid"></div>
     <div id="hostLobbyControls" style="display:none;margin-top:10px;gap:8px;flex-wrap:wrap">
+      <button class="btn-secondary" onclick="openBroadcastModal()">📢 Yönetici mesajı</button>
       <button class="btn-secondary" style="flex:1;padding:9px" onclick="fillBots()">🤖 Boş Yerleri Botla Doldur</button>
       <button class="btn-primary" style="flex:1;margin:0" onclick="startGame()">🎲 Oyunu Başlat</button>
     </div>
@@ -772,6 +773,7 @@
       <button class="btn-secondary" id="btnPTT" onmousedown="pttStart()" onmouseup="pttEnd()" ontouchstart="pttStart()" ontouchend="pttEnd()">🎙️</button>
       <button class="btn-secondary" id="xReact" onclick="toggleReactPop(event)">💬</button>
       <button class="btn-secondary" id="btnTrollOpen" style="display:none;background:#7e22ce" onclick="openTrollModal()">😈</button>
+      <button class="btn-secondary" id="btnBroadcast" style="display:none" onclick="openBroadcastModal()" title="Yönetici mesajı">📢</button>
       <button class="btn-danger" id="btnObjection" style="display:none" onclick="makeObjection()">🚨</button>
       <button class="btn-secondary" id="xBot" style="display:none" onclick="toggleBotPop(event)">🤖</button>
       <button class="btn-secondary" onclick="leaveRoom()" title="Odadan Çık">🚪</button>
@@ -848,7 +850,8 @@
 
   <!-- SATIR 4: BÜYÜK ISTAKA + ÇİFT DİZ / SERİ DİZ -->
   <div class="rack-wrapper" id="rackWrapper">
-    <div class="troll-banner" id="trollBanner">
+    <div id="broadcastBanner" style="display:none;position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:95;align-items:center;gap:8px;background:rgba(15,25,20,.96);border:2px solid var(--gold);color:#f1f5f9;padding:8px 12px;border-radius:12px;max-width:92vw;font-weight:700;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.5)"><span id="broadcastText"></span><button class="btn-secondary" style="padding:2px 8px" onclick="hideBroadcast()">✕</button></div>
+<div class="troll-banner" id="trollBanner">
       <span id="trollText"></span>
       <button style="background:#111;color:#fff;padding:1px 6px;border-radius:99px" onclick="hideTroll()">×</button>
     </div>
@@ -897,6 +900,17 @@
 </div>
 
 <!-- TROL -->
+<div id="broadcastModal" class="modal-bg" style="z-index:300">
+  <div style="background:#0f1f18;border:2px solid var(--gold);border-radius:14px;padding:16px;max-width:420px;width:92vw;color:#f1f5f9">
+    <h2 style="margin:0 0 10px;color:var(--gold);text-align:center;font-size:18px">📢 Yönetici Mesajı</h2>
+    <p style="margin:0 0 8px;font-size:13px;opacity:.8">Mesaj tüm oyuncuların ve yancıların ekranında 12 saniye görünür.</p>
+    <input id="broadcastInput" maxlength="160" placeholder="Mesajını yaz..." style="width:100%;box-sizing:border-box;padding:10px;border-radius:8px">
+    <div style="display:flex;gap:6px;justify-content:center;margin-top:12px">
+      <button class="btn-secondary" onclick="sendBroadcast()">Gönder</button>
+      <button class="btn-secondary" onclick="closeModal('broadcastModal')">İptal</button>
+    </div>
+  </div>
+</div>
 <div id="trollModal" class="modal-bg">
   <div class="modal" style="max-width:400px">
     <h3><span>😈 Yönetici Trol Paneli</span><button class="btn-secondary" onclick="closeModal('trollModal')">Kapat</button></h3>
@@ -1208,14 +1222,15 @@ window.checkPassAndNext = async (action) => {
     if (!isAdminUnlocked) return toast('Sadece yönetici oda kurabilir!');
     const raw = document.getElementById('createPass').value, key = sanitizeRoom(raw);
     if (key.length < 3) return toast('En az 3 karakterli bir şifre kelime yaz!');
-    if ((await get(ref(db, `rooms/${key}`))).exists() && !confirm('Bu şifreyle bir oda zaten var. Üzerine yazılsın mı?')) return;
-    roomKey = key; isHost = true;
-    await set(ref(db, `rooms/${roomKey}`), {
+    const existingRoom = (await get(ref(db, `rooms/${key}`))).val();
+    if (existingRoom && existingRoom.status !== 'lobby') return toast('Bu şifreyle devam eden bir oyun var. Farklı bir şifre seç.');
+    if (existingRoom && !confirm('Bu şifreyle bekleyen bir lobi var. Üzerine yazılsın mı?')) return;
+    const newRoom = {
       config: {
         passWord: raw.trim(), mode: document.getElementById('cfgMode').value,
         maxRounds: parseInt(document.getElementById('cfgRounds').value),
         timer: parseInt(document.getElementById('cfgTimer').value),
-        cheat: document.getElementById('cfgCheat').value === '1', hostId: myId,
+        cheat: document.getElementById('cfgCheat').value === '1', hostId: myId, adminId: myId,
         turn: document.getElementById('cfgTurnUrl').value.trim() ? {
           urls: document.getElementById('cfgTurnUrl').value.trim(),
           username: document.getElementById('cfgTurnUser').value.trim(),
@@ -1223,7 +1238,11 @@ window.checkPassAndNext = async (action) => {
         } : null
       },
       status: 'lobby', players: {}, specs: {}, round: 0, yazboz: []
-    });
+    };
+    // Transaction: oda bu sırada oyuna geçtiyse yazma iptal edilir
+    const createTx = await runTransaction(ref(db, `rooms/${key}`), (cur) => (cur && cur.status !== 'lobby') ? undefined : newRoom);
+    if (!createTx.committed) return toast('Oda kurulamadı: bu şifreli oda az önce oyuna geçti.');
+    roomKey = key; isHost = true;
     showScreen('nameScreen');
   } else {
     const key = sanitizeRoom(document.getElementById('joinPass').value);
@@ -1352,8 +1371,10 @@ function subscribeRoom() {
     roomData = snap.val();
     isHost = roomData.config?.hostId === myId;
     onRoomData();
+    checkBroadcast();
     if (!voiceMeshJoined && roomKey) initVoiceMesh();
     if (roomData.status === 'lobby') { showScreen('seatScreen'); renderLobby(); lobbyExtras(); }
+    else if (!myRole) { showScreen('seatScreen'); renderLobby(); lobbyExtras(); } // canlı oyuna yancı olarak katıl
     else if (roomData.status === 'playing' || roomData.status === 'round_end') {
       showScreen('gameScreen'); syncRackFromServer(); renderGame(); checkTroll(); checkReact(); checkRequests(); ensureLoops();
       if (document.getElementById('yazbozModal').classList.contains('active')) renderYazbozTable();
@@ -1375,7 +1396,7 @@ function renderLobby() {
     const d = document.createElement('div');
     d.className = 'seat-box' + (p ? ' taken' : '') + (mine ? ' mine' : '');
     d.innerHTML = `<div class="seat-tag">${SEAT_NAMES[i]} • ${teamLbl}</div><div style="margin-top:4px;font-weight:700">${p ? esc(p.name) : 'Boş Koltuk'}</div>`;
-    if (!p) d.onclick = () => pickSeat('player', i);
+    if (!p && roomData.status === 'lobby') d.onclick = () => pickSeat('player', i);
     pGrid.appendChild(d);
   }
   const sGrid = document.getElementById('specSeatsGrid'); sGrid.innerHTML = '';
@@ -1387,11 +1408,11 @@ function renderLobby() {
     if (!s) d.onclick = () => pickSeat('spec', i);
     sGrid.appendChild(d);
   }
-  document.getElementById('hostLobbyControls').style.display = isHost ? 'flex' : 'none';
+  document.getElementById('hostLobbyControls').style.display = (roomData.status === 'lobby' && canAdmin()) ? 'flex' : 'none';
 }
 
 async function pickSeat(role, idx) {
-  if (roomData?.status !== 'lobby') return;
+  if (roomData?.status !== 'lobby' && role !== 'spec') return toast('Oyun sırasında yalnızca yancı koltuğu seçilebilir.');
   const targetNode = role === 'player' ? 'players' : 'specs';
   const prevRole = myRole, prevSeat = mySeat;
   const tx = await runTransaction(ref(db, `rooms/${roomKey}/${targetNode}/${idx}`), (cur) => {
@@ -1404,15 +1425,24 @@ async function pickSeat(role, idx) {
     await runTransaction(ref(db, `rooms/${roomKey}/${oldNode}/${prevSeat}`), (cur) => (cur && cur.id === myId) ? null : cur).catch(() => {});
   }
   myRole = role; mySeat = idx; saveSession();
+  // Oyun devam ediyorsa yancı olarak doğrudan oyun ekranına geç
+  if (roomData?.status && roomData.status !== 'lobby') {
+    showScreen('gameScreen'); syncRackFromServer(); renderGame();
+    if (roomData.status === 'round_end') showRoundEndYazboz();
+  }
   if (roomKey) update(ref(db, `rooms/${roomKey}/presence/${myId}`), { online: true, lastSeen: serverTimestamp(), role, seat: idx, name: myName }).catch(() => {});
 }
 
 window.fillBots = async () => {
+  if (!canAdmin()) return toast('Bu işlem yalnızca yönetici içindir.');
+  if (roomData?.status !== 'lobby') return toast('Bot yalnızca lobide eklenebilir.');
   const names = ['Kahveci Ali', 'Dayı Kemal', 'Usta Hasan', 'Kral Mehmet'];
-  for (let i = 0; i < 4; i++) if (!roomData.players?.[i]) await set(ref(db, `rooms/${roomKey}/players/${i}`), { id: 'bot_' + i, name: names[i] + ' (Bot)', isBot: true });
+  for (let i = 0; i < 4; i++) {
+    // Transaction: koltuk doluysa (ör. bu sırada biri katıldıysa) üzerine yazılmaz
+    await runTransaction(ref(db, `rooms/${roomKey}/players/${i}`), (cur) => cur ? undefined : { id: 'bot_' + i, name: names[i] + ' (Bot)', isBot: true }).catch(() => {});
+  }
   toast('Boş koltuklara akıllı botlar oturtuldu!');
 };
-
 function buildDeck(roundNum = 1) {
   const d = []; let uid = (roundNum || 1) * 1000 + 1;
   for (let k = 0; k < 2; k++) for (const c of COLORS) for (let n = 1; n <= 13; n++) d.push({ id: uid++, color: c, num: n, fake: false });
@@ -1422,7 +1452,8 @@ function buildDeck(roundNum = 1) {
 }
 
 window.startGame = async () => {
-  if (!isHost) return toast('Sadece yönetici oyunu başlatabilir.');
+  if (!canAdmin()) return toast('Sadece yönetici oyunu başlatabilir.');
+  if (roomData?.status !== 'lobby') return toast('Oyun zaten devam ediyor.');
   if (!roomData.players || Object.keys(roomData.players).length < 4) return toast('Başlamak için 4 oyuncu koltuğu da dolu olmalı.');
   await startNewRound(1, [], true);
 };
@@ -1438,6 +1469,7 @@ async function startNewRound(roundNum, prevYazboz, forceReset = false) {
     for (let s = 0; s < 4; s++) hands[s] = deck.splice(0, s === startSeat ? 22 : 21);
     await runTransaction(ref(db, `rooms/${roomKey}`), (room) => {
       if (!room) return;
+      if (forceReset && room.status === 'playing') return;
       if (!forceReset && room.status === 'playing' && room.round >= roundNum) return;
       room.status = 'playing';
       room.round = roundNum;
@@ -1739,7 +1771,8 @@ function renderGame() {
     if (colBtn) colBtn.style.display = 'none';
   }
 
-  document.getElementById('btnTrollOpen').style.display = isHost ? '' : 'none';
+  document.getElementById('btnTrollOpen').style.display = canAdmin() ? '' : 'none';
+  document.getElementById('btnBroadcast').style.display = canAdmin() ? '' : 'none';
   document.getElementById('cheatActionsBox').style.display = (roomData.config.cheat && myRole === 'player') ? 'flex' : 'none';
   document.getElementById('btnObjection').style.display = (roomData.config.cheat && myRole === 'player') ? '' : 'none';
   document.getElementById('playerControls').style.display = myRole === 'player' ? 'flex' : 'none';
@@ -2274,6 +2307,17 @@ function placeGroupsOnRack(groups, leftovers) {
 window.toggleFlipOkey = () => { flipOkey = !flipOkey; renderRack(); };
 
 // HAMLELER (HEPSİ RUNTRANSACTION İLE ATOMİK VE ÇAKIŞMASIZ)
+// Yandan alınan taş masaya indiğinde durum temizlenir. 7+ cezası sadece ilk açılışta (allowPenalty) yazılır.
+// Dönen değer cezalandırılan koltuk ya da -1.
+function applySideLaid(g, laidIds, allowPenalty = true) {
+  if (!g.tookFromSide || !g.sideTile || g.sideFromSeat < 0) return -1;
+  if (!laidIds.has(g.sideTile.id)) return -1;
+  const donor = g.sideFromSeat;
+  const penal = allowPenalty && !g.sideTile.fake && R().seven && g.sideTile.num >= 7;
+  g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
+  if (penal) { appendRoundNote(g, donor, 101, '7+ Taş Yedirdi (+101)'); return donor; }
+  return -1;
+}
 function appendRoundNote(g, seat, delta, noteText) {
   if (!g.roundPenalties) g.roundPenalties = { 0:0, 1:0, 2:0, 3:0 };
   if (!g.roundNotes) g.roundNotes = { 0:[], 1:[], 2:[], 3:[] };
@@ -2300,7 +2344,12 @@ window.drawFromDeck = async () => {
     g.phase = 'play'; g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
     return g;
   });
-  if (deckEmpty) return finishRoundByDeckEmpty();
+  if (deckEmpty) {
+    // Yerel önbellek bayat olabilir: bitirmeden önce sunucudaki desteyi doğrula
+    const srv = await get(ref(db, `rooms/${roomKey}/game/deck`));
+    if (!srv.exists()) return finishRoundByDeckEmpty();
+    return toast('Destede taş var, tekrar dene.');
+  }
   if (tx.committed) playSfx('clack');
 };
 
@@ -2403,14 +2452,11 @@ async function executeOpenForSeat(seat, type, groups, val, reward, isBluff = fal
     groups.forEach(tiles => melds.push({ owner: seat, type, tiles: (type === 'seri' && !isBluff) ? sortSeriMeld(tiles, g.indicator) : tiles }));
 
     if (!isAdditional && reward < 0) appendRoundNote(g, seat, reward, `Ödül (${reward})`);
-    if (!isAdditional && g.tookFromSide && g.sideTile && !g.sideTile.fake && R().seven && g.sideTile.num >= 7 && g.sideFromSeat >= 0) {
-      sevenPenSeat = g.sideFromSeat;
-      appendRoundNote(g, sevenPenSeat, 101, '7+ Taş Yedirdi (+101)');
-    }
+    const sevenDonor = applySideLaid(g, usedIds, !isAdditional);
+    if (sevenDonor >= 0) sevenPenSeat = sevenDonor;
 
     g.hands[seat] = newHand;
     g.melds = melds;
-    g.tookFromSide = false; g.sideTile = null; g.sideFromSeat = -1;
     if (!g.opened) g.opened = { 0:false, 1:false, 2:false, 3:false };
     if (!g.openedType) g.openedType = { 0:'', 1:'', 2:'', 3:'' };
     if (!isAdditional) {
@@ -2452,6 +2498,7 @@ window.processAllPlayableTiles = async () => {
     if (!melds.length) return;
     const hand = [...(g.hands?.[mySeat] || [])];
     movedCount = 0; stolenOkey = 0;
+    const sideBefore = (g.tookFromSide && g.sideTile) ? g.sideTile.id : null;
     let progress = true;
     while (progress) {
       progress = false;
@@ -2488,6 +2535,7 @@ window.processAllPlayableTiles = async () => {
       }
     }
     if (movedCount === 0) return;
+    if (sideBefore !== null && !hand.some(t => t.id === sideBefore)) applySideLaid(g, new Set([sideBefore]), false);
     g.melds = melds;
     g.hands[mySeat] = hand;
     if (!hand.length) {
@@ -2546,6 +2594,7 @@ async function executeProcessForSeat(seat, tile, meldIdx) {
         ownerSeat = m.owner;
         if (m.owner !== seat) appendRoundNote(g, m.owner, 101, 'Okey Kaptırdı (+101)');
         actionType = 'okey';
+        applySideLaid(g, new Set([tile.id]), false);
         return g;
       }
     }
@@ -2556,6 +2605,7 @@ async function executeProcessForSeat(seat, tile, meldIdx) {
         const newHand = hand.filter(t => t.id !== tile.id); newHand.push(takenInd);
         g.melds = melds; g.hands[seat] = newHand;
         actionType = 'ind';
+        applySideLaid(g, new Set([tile.id]), false);
         return g;
       }
     }
@@ -2565,6 +2615,7 @@ async function executeProcessForSeat(seat, tile, meldIdx) {
       const newHand = hand.filter(t => t.id !== tile.id);
       g.melds = melds; g.hands[seat] = newHand;
       actionType = 'seri';
+      applySideLaid(g, new Set([tile.id]), false);
       if (!newHand.length) {
         emptyFinish = true;
         finishCift = g.openedType?.[seat] === 'cift';
@@ -2611,7 +2662,7 @@ window.discardSelected = async () => {
     g.hands[mySeat] = newHand;
     g.discards[mySeat] = [...(g.discards[mySeat] || []), tile];
 
-    if (R().islek && newHand.length > 0 && isTilePlayableOnTable(tile, g.melds, g.indicator)) {
+    if (R().islek && newHand.length > 0 && isTileIslek(tile, g.melds, g.indicator)) {
       islekPen = true;
       appendRoundNote(g, mySeat, 101, 'İşler Taş Attı (+101)');
     }
@@ -2963,14 +3014,15 @@ function openFinalModal() {
     `<div class="standing-row ${idx === 0 ? 'rank-1' : ''}"><span>${medals[idx] || (idx+1)} ${esc(it.name)}</span><span style="color:${it.pts<=0?'#4ade80':'#fca5a5'}">${it.pts} puan</span></div>`
   ).join('');
 
-  document.getElementById('finalHostActions').style.display = isHost ? 'block' : 'none';
-  document.getElementById('finalGuestNotice').style.display = isHost ? 'none' : 'block';
+  document.getElementById('finalHostActions').style.display = canAdmin() ? 'block' : 'none';
+  document.getElementById('finalGuestNotice').style.display = canAdmin() ? 'none' : 'block';
   document.getElementById('finalModal').classList.add('active');
   playSfx('open'); vibrate([120, 60, 180]);
 }
 
 window.startRematch = async () => {
-  if (!isHost) return toast('Sadece yönetici rövanş başlatabilir.');
+  if (!canAdmin()) return toast('Sadece yönetici rövanş başlatabilir.');
+  if (roomData?.status === 'playing') return toast('Oyun devam ediyor.');
   closeModal('finalModal');
   window._endShown = null;
   await startNewRound(1, [], true);
@@ -3014,9 +3066,53 @@ function showRoundEndYazboz() {
   }, 100);
 }
 
+// ---- Yetki ve çevrimiçi yardımcıları ----
+function isUserOnline(uid) {
+  if (!uid) return false;
+  const pr = roomData?.presence?.[uid];
+  if (!pr) return false;
+  return pr.online !== false && (serverNow() - (pr.lastSeen || 0) <= 22000);
+}
+function ownerOffline(p) { return !isUserOnline(p?.isBot ? p.origId : p?.id); }
+// Yönetici yetkisi: aktif host olmalı ve oda kuran yönetici çevrimiçiyse yalnızca o kullanabilir.
+// Yönetici düşerse aktif host yetkileri devralır, yönetici geri gelince yetki ona döner.
+function canAdmin() {
+  if (!isHost || !roomData?.config) return false;
+  const adminId = roomData.config.adminId || roomData.config.hostId;
+  return adminId === myId || !isUserOnline(adminId);
+}
+
+// ---- Yönetici mesajı (oyuncular ve yancılar görür) ----
+let lastBroadcastTs = 0, broadcastHideTimer = null;
+window.openBroadcastModal = () => {
+  if (!canAdmin()) return toast('Bu işlem yalnızca yönetici içindir.');
+  document.getElementById('broadcastInput').value = '';
+  document.getElementById('broadcastModal').classList.add('active');
+  setTimeout(() => document.getElementById('broadcastInput').focus(), 50);
+};
+window.sendBroadcast = async () => {
+  if (!canAdmin()) return toast('Bu işlem yalnızca yönetici içindir.');
+  const msg = document.getElementById('broadcastInput').value.trim().slice(0, 160);
+  if (!msg) return toast('Mesaj boş olamaz.');
+  await set(ref(db, `rooms/${roomKey}/broadcast`), { msg, from: myName || 'Yönetici', ts: serverTimestamp() });
+  closeModal('broadcastModal');
+  toast('📢 Mesaj herkese gönderildi.');
+};
+function checkBroadcast() {
+  const b = roomData?.broadcast;
+  if (!b || !b.ts || b.ts <= lastBroadcastTs) return;
+  lastBroadcastTs = b.ts;
+  if (serverNow() - b.ts > 30000) return; // eski mesaj: sadece yeni olanlar gösterilir
+  document.getElementById('broadcastText').textContent = `📢 ${b.from || 'Yönetici'}: ${b.msg}`;
+  document.getElementById('broadcastBanner').style.display = 'flex';
+  clearTimeout(broadcastHideTimer); broadcastHideTimer = setTimeout(() => window.hideBroadcast(), 12000);
+}
+window.hideBroadcast = () => { document.getElementById('broadcastBanner').style.display = 'none'; };
+
 // TROL, HİLE, YANCI
 window.openTrollModal = () => { document.getElementById('trollTarget').innerHTML = [0,1,2,3].map(i => `<option value="${i}">${esc(roomData.players?.[i]?.name || 'Koltuk '+(i+1))}</option>`).join(''); document.getElementById('trollModal').classList.add('active'); };
 window.sendTrollMsg = async () => {
+  if (!canAdmin()) return toast('Bu işlem yalnızca yönetici içindir.');
   const msg = document.getElementById('trollMsgInput').value.trim(); if (!msg) return;
   await set(ref(db, `rooms/${roomKey}/troll/${document.getElementById('trollTarget').value}`), { msg, ts: serverTimestamp() });
   document.getElementById('trollMsgInput').value = ''; closeModal('trollModal'); toast('Trol mesajı ıstakaya gönderildi 😈');
@@ -3024,10 +3120,14 @@ window.sendTrollMsg = async () => {
 function checkTroll() {
   if (myRole !== 'player') return;
   const tr = roomData.troll?.[mySeat];
-  if (tr && tr.ts > lastTrollTs) {
+  if (!tr) return;
+  const fresh = serverNow() - tr.ts < 30000;
+  if (tr.ts > lastTrollTs && fresh) {
     lastTrollTs = tr.ts; document.getElementById('trollText').textContent = tr.msg; document.getElementById('trollBanner').style.display = 'flex';
     clearTimeout(window._trHide); window._trHide = setTimeout(() => hideTroll(), 10000);
   }
+  // Gösterilmiş ya da eski mesaj kalmasın: yeniden girişte tekrar çıkmasın
+  if (tr.ts <= lastTrollTs || !fresh) remove(ref(db, `rooms/${roomKey}/troll/${mySeat}`)).catch(() => {});
 }
 window.hideTroll = () => document.getElementById('trollBanner').style.display = 'none';
 
@@ -3044,7 +3144,7 @@ window.cheatBluffOpen = async () => {
   if (!isPlaying()) return;
   if (!roomData?.config?.cheat) return toast('Bu odada hile modu kapalı!');
   const g = roomData.game; if (myRole !== 'player' || g.turn !== mySeat || g.phase !== 'play') return toast('Sıra sende değil.');
-  const groups = getRackGroups().filter(gr => gr.length >= 3); if (!groups.length) return toast("Blöf için ıstakada en az bir 3'lü grup diz.");
+  const groups = getRackGroups().filter(gr => gr.length >= 3 && !validateSeriGroup(gr, g.indicator).valid); if (!groups.length) return toast("Blöf için ıstakada geçersiz bir 3'lü grup diz. Geçerli perler normal açılışla açılır.");
   await executeOpenForSeat(mySeat, 'seri', groups, 101, 0, true, Boolean(g.opened?.[mySeat]));
   toast('🃏 Blöf açtın! Kimse itiraz etmezse yırttın.');
 };
@@ -3067,14 +3167,49 @@ window.makeObjection = async () => {
 };
 
 window.reqSpecAction = async (type, targetSeat) => {
+  if (myRole !== 'spec') return toast('Sadece yancılar istek gönderebilir.');
+  if (roomData?.status === 'lobby') return toast('Oyun başlamadan istek gönderilemez.');
+  const target = roomData?.players?.[targetSeat];
+  if (!target || target.isBot || !target.id) return toast('Bu koltukta gerçek bir oyuncu yok.');
+  const dup = Object.values(roomData.requests || {}).some(r => r && r.status === 'pending' && r.fromId === myId && r.targetSeat === targetSeat && r.type === type);
+  if (dup) return toast('Bu koltuk için zaten bekleyen bir isteğin var.');
   await push(ref(db, `rooms/${roomKey}/requests`), {
-    type, fromId: myId, fromClientId: myClientId, fromName: myName, fromSpecSeat: mySeat, targetSeat, status: 'pending'
+    type, fromId: myId, fromClientId: myClientId, fromName: myName, fromSpecSeat: mySeat,
+    targetSeat, targetId: target.id, status: 'pending', ts: serverNow()
   });
   toast('Oyuncuya onay isteği gönderildi...');
 };
+
+// İstek artık geçerli değilse: hedef koltuk el değiştirdi/bota döndü, yancı ayrıldı veya istek çok eski
+function isRequestStale(r) {
+  if (!r) return true;
+  const age = serverNow() - (r.ts || 0);
+  if (r.status === 'pending') {
+    const tgt = roomData?.players?.[r.targetSeat];
+    if (!tgt || tgt.isBot || tgt.id !== r.targetId) return true;
+    const spec = roomData?.specs?.[r.fromSpecSeat];
+    if (!spec || spec.id !== r.fromId) return true;
+    return age > 180000;
+  }
+  if (r.status === 'approved') return age > 120000;
+  return true;
+}
+
+// Sadece host temizler. Silme idempotent olduğu için tekrar çağrılması zararsız.
+function cleanupRequests() {
+  if (!isHost || !roomData?.requests) return;
+  for (const [k, r] of Object.entries(roomData.requests)) {
+    if (isRequestStale(r)) remove(ref(db, `rooms/${roomKey}/requests/${k}`)).catch(() => {});
+  }
+}
+
 function checkRequests() {
+  cleanupRequests();
+  if (pendingReqKey && (!roomData.requests?.[pendingReqKey] || isRequestStale(roomData.requests[pendingReqKey]))) {
+    closeModal('reqModal'); pendingReqKey = null; pendingReqObj = null;
+  }
   for (const [k, r] of Object.entries(roomData.requests || {})) {
-    if (myRole === 'player' && r.targetSeat === mySeat && r.status === 'pending' && !pendingReqKey) {
+    if (myRole === 'player' && r.targetSeat === mySeat && r.status === 'pending' && !pendingReqKey && !isRequestStale(r)) {
       pendingReqKey = k; pendingReqObj = r;
       document.getElementById('reqText').textContent = r.type === 'peek' ? `Yancı ${r.fromName} ıstakana bakmak istiyor. İzin veriyor musun?` : `Yancı ${r.fromName} seninle koltuk değişmek istiyor. Onaylıyor musun?`;
       document.getElementById('reqModal').classList.add('active');
@@ -3086,19 +3221,36 @@ function checkRequests() {
     }
   }
 }
+
 window.respondReq = async (ok) => {
-  closeModal('reqModal'); const k = pendingReqKey, r = pendingReqObj; pendingReqKey = null; pendingReqObj = null;
-  if (!ok) return remove(ref(db, `rooms/${roomKey}/requests/${k}`));
-  if (r.type === 'swap') {
-    await set(ref(db, `rooms/${roomKey}/players/${mySeat}`), {
-      id: r.fromId, clientId: r.fromClientId || '', name: r.fromName, isBot: false, joinedAt: serverNow()
-    });
-    await set(ref(db, `rooms/${roomKey}/specs/${r.fromSpecSeat}`), {
-      id: myId, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt
-    });
-    myRole = 'spec'; mySeat = r.fromSpecSeat; saveSession();
+  closeModal('reqModal');
+  const k = pendingReqKey, r = pendingReqObj;
+  pendingReqKey = null; pendingReqObj = null;
+  if (!k || !r) return;
+  const reqRef = ref(db, `rooms/${roomKey}/requests/${k}`);
+  if (!ok) return remove(reqRef).catch(() => {});
+  if (r.type === 'peek') {
+    await runTransaction(reqRef, (cur) => (cur && cur.status === 'pending') ? { ...cur, status: 'approved', ts: serverNow() } : undefined).catch(() => {});
+    return;
   }
-  await update(ref(db, `rooms/${roomKey}/requests/${k}`), { status: 'approved' });
+  if (r.type !== 'swap') return;
+  // Takas tek transaction: koltuk, yancı kaydı ve istek durumu birlikte yazılır, yarım kalmaz
+  const seat = mySeat, me = myId;
+  const tx = await runTransaction(ref(db, `rooms/${roomKey}`), (room) => {
+    if (!room || room.status === 'lobby') return;
+    if (room.status === 'playing' && room.game?.turn === seat) return; // oyuncunun sırasındayken takas yok
+    const req = room.requests?.[k];
+    if (!req || req.status !== 'pending' || req.targetSeat !== seat) return;
+    if (!room.players || room.players[seat]?.id !== me) return;
+    if (!room.specs || room.specs[req.fromSpecSeat]?.id !== req.fromId) return;
+    room.players[seat] = { id: req.fromId, clientId: req.fromClientId || '', name: req.fromName, isBot: false, joinedAt: serverNow() };
+    room.specs[req.fromSpecSeat] = { id: me, clientId: myClientId, name: myName, isBot: false, joinedAt: myJoinedAt };
+    room.requests[k] = { ...req, status: 'approved', ts: serverNow() };
+    return room;
+  });
+  if (!tx.committed) { remove(reqRef).catch(() => {}); return toast('Takas yapılamadı: durum az önce değişti.'); }
+  myRole = 'spec'; mySeat = r.fromSpecSeat; watchingSeat = -1; saveSession();
+  toast('🔁 Koltuk takası tamamlandı.');
 };
 window.stopWatch = () => { watchingSeat = -1; rack = new Array(RACK_SIZE).fill(null); renderRack(); };
 
@@ -3195,7 +3347,7 @@ async function runBotTurn(seat) {
 
     const bSeri = findBestSeriGroups(hand, g.indicator);
     let cand = bSeri.leftovers.length ? bSeri.leftovers : hand;
-    let safe = cand.filter(t => !isRealOkey(t, g.indicator) && !isTilePlayableOnTable(t, g.melds, g.indicator));
+    let safe = cand.filter(t => !isRealOkey(t, g.indicator) && !isTileIslek(t, g.melds, g.indicator));
     if (!safe.length) safe = cand.filter(t => !isRealOkey(t, g.indicator));
     if (!safe.length) safe = cand;
     safe.sort((a, b) => {
@@ -3252,9 +3404,10 @@ function onRoomData() {
     for (let i = 0; i < 4; i++) {
       const p = roomData.players?.[i];
       if (!p || p.leftIntentionally) continue;
-      const matchId = p.id === myId || p.origId === myId || (myClientId && (p.clientId === myClientId || p.origClientId === myClientId));
-      const matchBotName = p.isBot && myName && p.origName && p.origName.toLowerCase() === myName.toLowerCase();
-      if (matchId || matchBotName) {
+      const matchId = p.id === myId || p.origId === myId;
+      // Tarayıcı kimliği yalnızca koltuğun sahibi çevrimdışıysa koltuk geri almaya yeter (aynı tarayıcıdaki başka sekmeyi bozmaz)
+      const matchClient = Boolean(myClientId) && (p.clientId === myClientId || p.origClientId === myClientId) && ownerOffline(p);
+      if (matchId || matchClient) {
         myRole = 'player'; mySeat = i;
         if (!myName) myName = (p.origName || p.name || '').replace(' (Bot)', '');
         saveSession();
@@ -3273,8 +3426,7 @@ function onRoomData() {
   manualBotNotified = false;
   const belongsToMe = me && !me.leftIntentionally && (
     me.id === myId || me.origId === myId ||
-    (myClientId && (me.clientId === myClientId || me.origClientId === myClientId)) ||
-    (me.isBot && myName && me.origName && me.origName.toLowerCase() === myName.toLowerCase())
+    ((myClientId && (me.clientId === myClientId || me.origClientId === myClientId)) && ownerOffline(me))
   );
   if (myRole === 'player' && mySeat >= 0 && (!me || me.isBot || me.id !== myId) && (belongsToMe || !me) && !restoring) {
     restoring = true;
@@ -3328,11 +3480,12 @@ window.toggleReactPop = (e) => {
 };
 window.toggleBotPop = (e) => {
   e.stopPropagation();
+  if (!canAdmin()) return toast('Bu işlem yalnızca yönetici içindir.');
   const list = [];
   for (let i = 0; i < 4; i++) {
     const p = roomData?.players?.[i];
     if (!p) continue;
-    if (!p.isBot) list.push(['🤖 ' + p.name, () => takeover(i, true)]);
+    if (!p.isBot) list.push(['🤖 ' + p.name, () => { if (confirm(`${p.name} koltuğu bota devredilsin mi? Oyuncu geri alamaz, yalnızca sen iade edebilirsin.`)) takeover(i, true); }]);
     else if (p.manualBot && p.origId) list.push(['👤 İade: ' + (p.origName || p.name.replace(' (Bot)', '')), () => releaseBot(i)]);
   }
   if (!list.length) return toast('Bot devralacak/iade edilecek oyuncu yok.');
@@ -3344,7 +3497,7 @@ document.addEventListener('click', (e) => {
 });
 
 function checkReact() {
-  document.getElementById('xBot').style.display = isHost ? '' : 'none';
+  document.getElementById('xBot').style.display = canAdmin() ? '' : 'none';
   if (roomData.status === 'playing') { window._endShown = null; closeModal('finalModal'); }
   const r = roomData.react;
   if (r && r.ts > lastReactTs) {
@@ -3362,14 +3515,14 @@ function lobbyExtras() {
   if (!x) { x = document.createElement('div'); x.id = 'xLobby'; x.style.cssText = 'margin-top:10px;font-size:12.5px;display:flex;flex-direction:column;gap:6px'; card.appendChild(x); }
   const c = R(), ck = (v) => v ? 'checked' : '';
   x.innerHTML = '<button class="btn-secondary" id="xInv">🔗 Davet Bağlantısı Paylaş</button>' +
-    (isHost ? `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="xS" ${ck(c.seven)} style="width:auto"> 7+ taş yedirme cezası</label>
+    (canAdmin() ? `<label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="xS" ${ck(c.seven)} style="width:auto"> 7+ taş yedirme cezası</label>
     <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="xI" ${ck(c.islek)} style="width:auto"> İşler taş atma cezası</label>
     <label style="display:flex;align-items:center;gap:6px">Bot seviyesi <select id="xL" style="width:auto;padding:4px 8px;font-size:12px"><option value="normal">Normal</option><option value="easy">Kolay</option></select></label>` : '');
   x.querySelector('#xInv').onclick = async () => {
     const u = location.origin + location.pathname + '?oda=' + encodeURIComponent(roomData.config.passWord);
     try { if (navigator.share) await navigator.share({ title: 'Kahvehane 101 Okey', url: u }); else { await navigator.clipboard.writeText(u); toast('Davet bağlantısı kopyalandı!'); } } catch {}
   };
-  if (isHost) {
+  if (canAdmin()) {
     x.querySelector('#xL').value = lvl();
     const sv = () => update(ref(db, `rooms/${roomKey}/config`), {
       rules: { seven: x.querySelector('#xS').checked, islek: x.querySelector('#xI').checked },
