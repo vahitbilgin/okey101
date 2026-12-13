@@ -2761,7 +2761,8 @@ async function completeRound(winnerSeat, threwOkey, byPairs, isElden) {
       let sc = pens[s] || 0;
       if (s === winnerSeat) {
         sc += isDoubleFinish ? -202 : -101;
-      } else if (s === partnerSeat && !g.opened?.[s]) {
+      } else if (s === partnerSeat) {
+        // Bitiren oyuncunun eşi: açmış olsa bile elindeki taşlar sayılmaz (0). Yedirme/ceza puanları yine eklenir.
         sc += 0;
       } else if (!g.opened?.[s]) {
         sc += 202 * mult;
